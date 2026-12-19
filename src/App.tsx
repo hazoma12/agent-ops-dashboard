@@ -127,7 +127,7 @@ export default function App() {
           {tab === 'Traces' && <TracesPage s={s} runId={runId} onPick={setRunId} />}
           {tab === 'Approvals' && <ApprovalsPage s={s} dispatch={dispatch} />}
           {tab === 'Agents' && <AgentsPage s={s} dispatch={dispatch} onShow={showInCity} />}
-          {tab === 'Cost' && <CostPage s={s} />}
+          {tab === 'Cost' && <CostPage s={s} dispatch={dispatch} />}
           {tab === 'Incidents' && <IncidentsPage s={s} dispatch={dispatch} onShow={showInCity} />}
           {tab === 'Settings' && <SettingsPage s={s} dispatch={dispatch} onSaved={() => setToast('Settings saved.')} />}
         </main>

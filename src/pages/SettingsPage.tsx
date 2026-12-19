@@ -1,8 +1,15 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import type { State } from '../data/model';
 import type { Action } from '../data/useLive';
-import { MODELS } from '../data/details';
-import { PageHead } from './ui';
+import { MODELS, metaFor } from '../data/details';
+import { Budget } from '../components/Panels';
+import { StageHero, type StageLabel } from '../three/Stage3D';
+import type { Item, Link, StageData } from '../three/stage';
+import { MODEL_CSS, MODEL_TONE } from './scenes';
+import { SideHead, Strip, Tiles, usd } from './ui';
+
+type Sec = 'workspace' | 'limits' | 'models' | 'alerts';
+const MX = 5.4; // gap between model towers
 
 const NOTIFY: [keyof State['settings']['notify'], string, string][] = [
   ['failures', 'Agent failures', 'A message when an agent fails or an incident opens'],
@@ -41,11 +48,118 @@ export function SettingsPage({ s, dispatch, onSaved }: { s: State; dispatch: (a:
     setDirty(false);
     onSaved();
   };
+  const [sec, setSec] = useState<Sec>('workspace');
+  const go = (k: Sec) => {
+    setSec(k);
+    document.getElementById(`sec-${k}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+  const alertsOn = Object.values(form.notify).filter(Boolean).length;
+
+  // 3D: requests come in at the router in front and flow to each model;
+  // each model's agents stand behind it. Turning a model off in the form
+  // dims it here before you save.
+  const maxRuns = Math.max(...s.agents.map((a) => a.runsToday));
+  const data = useMemo<StageData>(() => {
+    const items: Item[] = [{ id: 'router', x: 0, z: 4.9, w: 2.4, d: 2.4, h: 2.4, tone: 'white', beacon: true }];
+    const links: Link[] = [];
+    MODELS.forEach((m, i) => {
+      const x = (i - (MODELS.length - 1) / 2) * MX;
+      const on = form.models[m];
+      const mine = s.agents.filter((a) => metaFor(a.id).model === m);
+      items.push({ id: m, x, z: -0.4, w: 2.5, d: 2.5, h: 1.6 + mine.length * 0.62, tone: MODEL_TONE[m], dim: !on });
+      links.push({ id: `l-${m}`, a: [0, 3.6], b: [x, 0.95], tone: MODEL_TONE[m], pulses: Math.max(1, Math.round(mine.length / 2)), dim: !on });
+      mine.forEach((a, k) => {
+        items.push({
+          id: `a-${a.id}`,
+          x: x + ((k % 3) - 1) * 1.3,
+          z: -2.9 - Math.floor(k / 3) * 1.3,
+          w: 0.9,
+          d: 0.9,
+          h: 0.3 + (a.runsToday / maxRuns) * 2.4,
+          tone: MODEL_TONE[m],
+          kind: 'glass',
+          dim: !on,
+        });
+      });
+    });
+    return { size: [MODELS.length * MX, 12.4], items, links };
+  }, [form.models, s.agents, maxRuns]);
+  const labels: StageLabel[] = [
+    ...MODELS.map((m, i) => ({
+      id: m,
+      title: m,
+      sub: form.models[m] ? `${s.agents.filter((a) => metaFor(a.id).model === m).length} agents` : 'Off',
+      tone: (form.models[m] ? 'good' : 'idle') as StageLabel['tone'],
+      phone: true,
+      dx: [-130, -60, 30, 34][i],
+      dy: [-40, -112, -100, -36][i],
+    })),
+    { id: 'router', title: 'Router', sub: `Auto-approve up to ${usd(form.autoApprove, 0)}`, tone: 'info', dx: 30, dy: -20 },
+  ];
+
   return (
     <>
-      <PageHead title="Settings" sub="Limits, models and alerts for this workspace. Changes apply to the whole console." />
+      <StageHero
+        label="Model routing in 3D"
+        chip="Model routing"
+        data={data}
+        labels={labels}
+        onSelect={(id) => {
+          if ((MODELS as readonly string[]).includes(id)) go('models');
+        }}
+        tip={(id) => {
+          if (id === 'router') return { title: 'Router', sub: 'Sends each run to its agent\'s model' };
+          if (id.startsWith('a-')) {
+            const a = s.agents.find((x) => x.id === id.slice(2));
+            return a ? { title: a.name, sub: `${metaFor(a.id).model} · ${a.runsToday} runs today` } : null;
+          }
+          return { title: id, sub: form.models[id] ? 'On. Tap to change it below' : 'Off in this form' };
+        }}
+        legend={['Router in front, models behind it', 'Small blocks = each model\'s agents', 'Dim = model turned off']}
+      >
+        <SideHead title="Settings" sub="Limits, models and alerts for this workspace. The 3D view shows unsaved changes too." />
+        <Strip
+          label="Jump to"
+          value={sec}
+          onChange={go}
+          items={[
+            ['workspace', 'Workspace'],
+            ['limits', 'Limits'],
+            ['models', 'Models'],
+            ['alerts', 'Alerts'],
+          ]}
+        />
+        <Tiles
+          items={[
+            { label: 'Models on', value: `${enabled} of ${MODELS.length}`, tone: enabled === MODELS.length ? 'ok' : 'warn' },
+            { label: 'Auto-approve', value: usd(form.autoApprove, 0), tone: 'info' },
+            { label: 'Daily budget', value: usd(form.limit, 0), tone: 'info' },
+            { label: 'Alerts on', value: `${alertsOn} of 4`, tone: alertsOn ? 'ok' : 'bad' },
+          ]}
+        />
+        <div className="pair">
+          <Budget s={s} dispatch={dispatch} />
+          <article className="card models-card">
+            <header className="card-head">
+              <h2>Routing</h2>
+            </header>
+            <ul>
+              {MODELS.map((m) => (
+                <li key={m}>
+                  <button type="button" className={form.models[m] ? '' : 'off'} onClick={() => go('models')}>
+                    <i className={MODEL_CSS[m]} />
+                    <span>{m}</span>
+                    <b>{form.models[m] ? s.agents.filter((a) => metaFor(a.id).model === m).length : 'off'}</b>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <p className="muted small">{dirty ? 'Unsaved changes' : 'Saved'}</p>
+          </article>
+        </div>
+      </StageHero>
       <form className="settings" onSubmit={save}>
-        <section className="card">
+        <section className="card" id="sec-workspace">
           <h2 className="list-title">Workspace</h2>
           <label className="field">
             <span>Name</span>
@@ -60,7 +174,7 @@ export function SettingsPage({ s, dispatch, onSaved }: { s: State; dispatch: (a:
             </select>
           </label>
         </section>
-        <section className="card">
+        <section className="card" id="sec-limits">
           <h2 className="list-title">Budgets and approvals</h2>
           <label className="field">
             <span>Billing agent daily budget ($)</span>
@@ -76,7 +190,7 @@ export function SettingsPage({ s, dispatch, onSaved }: { s: State; dispatch: (a:
             <small>Anything above this waits on the Approvals page.</small>
           </label>
         </section>
-        <section className="card">
+        <section className="card" id="sec-models">
           <h2 className="list-title">Models</h2>
           {MODELS.map((m) => (
             <label className="toggle" key={m}>
@@ -87,7 +201,7 @@ export function SettingsPage({ s, dispatch, onSaved }: { s: State; dispatch: (a:
           ))}
           {enabled === 0 && <small className="err">Keep at least one model on.</small>}
         </section>
-        <section className="card">
+        <section className="card" id="sec-alerts">
           <h2 className="list-title">Notifications</h2>
           {NOTIFY.map(([k, label, hint]) => (
             <label className="toggle" key={k}>

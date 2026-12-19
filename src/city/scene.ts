@@ -89,7 +89,7 @@ function lotsFor(bi: number, bj: number, r: () => number): Lot[] {
 // ---- textures ----------------------------------------------------------------
 
 /** Façade textures: [albedo, emissive]. One world unit is 64 px. */
-function facade(kind: 'grid' | 'ribs' | 'bands', seed: number): [THREE.Texture, THREE.Texture] {
+export function facade(kind: 'grid' | 'ribs' | 'bands', seed: number): [THREE.Texture, THREE.Texture] {
   const S = 512;
   const r = rng(seed);
   const a = document.createElement('canvas');
@@ -158,7 +158,7 @@ function facade(kind: 'grid' | 'ribs' | 'bands', seed: number): [THREE.Texture, 
   return [mk(a, true), mk(e, true)];
 }
 
-function groundTexture(): THREE.Texture {
+export function groundTexture(): THREE.Texture {
   // 4 x 4 paving slabs; each slab is half a block (3.5 units).
   const S = 1024;
   const c = document.createElement('canvas');
@@ -202,7 +202,7 @@ function groundTexture(): THREE.Texture {
   return t;
 }
 
-function glowTexture(): THREE.Texture {
+export function glowTexture(): THREE.Texture {
   // Soft falloff across the width of a street light line.
   const c = document.createElement('canvas');
   c.width = 4;
@@ -225,7 +225,7 @@ function towerGeo(w: number, h: number, d: number): THREE.BufferGeometry {
 }
 
 /** Soft dark patch under a building, a cheap stand-in for ambient occlusion. */
-function aoTexture(): THREE.Texture {
+export function aoTexture(): THREE.Texture {
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const g = c.getContext('2d')!;
@@ -802,7 +802,7 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
   const projected: Record<string, Projected> = {};
 
   const frame = (now: number) => {
-    const raw = Math.min(0.25, (now - last) / 1000);
+    const raw = Math.max(0, Math.min(0.25, (now - last) / 1000));
     const dt = Math.min(0.05, raw);
     last = now;
     // Easing uses real time, so slow devices settle as fast as quick ones.
