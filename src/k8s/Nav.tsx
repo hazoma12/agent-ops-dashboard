@@ -4,23 +4,15 @@ import { Logo } from '../components/Nav';
 import { podTone } from './fmt';
 import type { ClusterInfo, Snapshot } from './types';
 
-export const TABS = ['Overview', 'Nodes', 'Workloads', 'Network', 'Config', 'Events'] as const;
-export type Tab = (typeof TABS)[number];
-
 interface Props {
-  tab: Tab;
-  onTab: (t: Tab) => void;
   clusters: ClusterInfo[];
   cluster: string;
   onCluster: (id: string) => void;
-  ns: string;
-  onNs: (ns: string) => void;
   snap: Snapshot | null;
   onPod: (uid: string) => void;
-  badges: Partial<Record<Tab, number>>;
 }
 
-export function Nav({ tab, onTab, clusters, cluster, onCluster, ns, onNs, snap, onPod, badges }: Props) {
+export function Nav({ clusters, cluster, onCluster, snap, onPod }: Props) {
   const [pop, setPop] = useState<'cluster' | 'search' | null>(null);
   const [q, setQ] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -43,7 +35,7 @@ export function Nav({ tab, onTab, clusters, cluster, onCluster, ns, onNs, snap, 
   const cur = clusters.find((c) => c.id === cluster);
   return (
     <header className="nav k-nav">
-      <a className="logo" href="#" aria-label="Cluster console home" onClick={(e) => (e.preventDefault(), onTab('Overview'))}>
+      <a className="logo" href="#" aria-label="Cluster console home" onClick={(e) => e.preventDefault()}>
         <Logo />
       </a>
       <button type="button" className="ctx" aria-expanded={pop === 'cluster'} aria-label={`Cluster ${cur?.name ?? cluster}. Change cluster`} onClick={() => setPop(pop === 'cluster' ? null : 'cluster')}>
@@ -52,30 +44,14 @@ export function Nav({ tab, onTab, clusters, cluster, onCluster, ns, onNs, snap, 
         <span className="ctx-ver">{cur?.version}</span>
         <ChevronDown size={14} />
       </button>
-      <nav className="tabs" aria-label="Sections">
-        {TABS.map((t) => (
-          <button key={t} type="button" className={t === tab ? 'tab on' : 'tab'} aria-current={t === tab ? 'page' : undefined} onClick={() => onTab(t)}>
-            {t}
-            {!!badges[t] && (
-              <span className="tab-badge red" aria-label={`${badges[t]} warnings`}>
-                {badges[t]}
-              </span>
-            )}
-          </button>
-        ))}
-      </nav>
+      {snap && (
+        <p className="k-sum" aria-live="polite">
+          <span>{snap.nodes.length} nodes</span>
+          <span>{snap.namespaces.length} namespaces</span>
+          <span>{snap.cluster.distro} {snap.cluster.version}</span>
+        </p>
+      )}
       <div className="nav-right">
-        <label className="ns-pick">
-          <span className="sr">Namespace</span>
-          <select value={ns} onChange={(e) => onNs(e.target.value)}>
-            <option value="all">All namespaces</option>
-            {snap?.namespaces.map((n) => (
-              <option key={n.name} value={n.name}>
-                {n.name}
-              </option>
-            ))}
-          </select>
-        </label>
         <span className="ro-pill" title="This preview only reads from the cluster">
           Read-only
         </span>

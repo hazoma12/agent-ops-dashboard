@@ -94,7 +94,7 @@ export function PodDrawer({ snap, uid, onClose, onNode }: { snap: Snapshot; uid:
   );
 }
 
-function Shell({ title, pill, onClose, children }: { title: string; pill?: React.ReactNode; onClose: () => void; children: React.ReactNode }) {
+export function Shell({ kind = 'Pod', title, pill, onClose, children }: { kind?: string; title: string; pill?: React.ReactNode; onClose: () => void; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => ref.current?.focus(), [title]);
   return (
@@ -103,7 +103,7 @@ function Shell({ title, pill, onClose, children }: { title: string; pill?: React
       <div className="drawer" role="dialog" aria-label={title} tabIndex={-1} ref={ref}>
         <header className="drawer-head">
           <div>
-            <p className="drawer-kind">Pod</p>
+            <p className="drawer-kind">{kind}</p>
             <h2>{title}</h2>
           </div>
           {pill}

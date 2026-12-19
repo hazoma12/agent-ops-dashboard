@@ -1,16 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Nav, TABS, type Tab } from './Nav';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { AgentStatus } from '../data/model';
+import { Nav } from './Nav';
 import { PodDrawer } from './PodDrawer';
+import { NodeDrawer } from './NodeDrawer';
 import { useClusters, useSnapshot } from './useCluster';
-import { OverviewPage } from './pages/OverviewPage';
-import { NodesPage } from './pages/NodesPage';
-import { WorkloadsPage } from './pages/WorkloadsPage';
-import { NetworkPage } from './pages/NetworkPage';
-import { ConfigPage } from './pages/ConfigPage';
-import { EventsPage } from './pages/EventsPage';
-import { inNs } from './fmt';
-
-const tabFromHash = (): Tab => TABS.find((t) => t.toLowerCase() === location.hash.slice(1)) ?? 'Overview';
+import { ClusterCity } from './home/ClusterCity';
+import { ClusterCpu, LiveEvents, MemoryGauge, NamespaceMemory, NodeLoad, Overview, WorkloadCard } from './home/Panels';
+import { slotsFor } from './home/slots';
+import type { Snapshot } from './types';
 
 function useMedia(q: string) {
   const [on, setOn] = useState(() => window.matchMedia(q).matches);
@@ -26,56 +23,73 @@ function useMedia(q: string) {
 export default function K8sApp() {
   const clusters = useClusters();
   const [cluster, setCluster] = useState(() => new URLSearchParams(location.search).get('cluster') ?? 'prod-eu-1');
-  const snap = useSnapshot(cluster);
-  const [ns, setNs] = useState('all');
-  const [tab, setTabState] = useState<Tab>(tabFromHash);
+  const latest = useSnapshot(cluster);
+  const [live, setLive] = useState(true);
+  const frozen = useRef<Snapshot | null>(null);
+  if (live || !frozen.current || frozen.current.cluster.id !== cluster) frozen.current = latest;
+  const snap = frozen.current;
   const [pod, setPod] = useState<string | null>(null);
   const [node, setNode] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [focus, setFocus] = useState<AgentStatus | null>(null);
+  const [alertAt, setAlertAt] = useState(0.85);
   const wide = useMedia('(min-width: 1200px)');
 
-  const setTab = useCallback((t: Tab) => {
-    setTabState(t);
-    const h = t === 'Overview' ? '' : t.toLowerCase();
-    if (location.hash.slice(1) !== h) history.replaceState(null, '', h ? `#${h}` : location.pathname + location.search);
-    window.scrollTo(0, 0);
-  }, []);
-  useEffect(() => {
-    const on = () => setTabState(tabFromHash());
-    addEventListener('hashchange', on);
-    return () => removeEventListener('hashchange', on);
-  }, []);
+  // Keep each workload on its tower between updates.
+  const placed = useRef(new Map<string, string>());
+  const slots = useMemo(() => {
+    if (!snap) return [];
+    const r = slotsFor(snap, placed.current);
+    placed.current = r.byWorkload;
+    return r.slots;
+  }, [snap]);
+
+  const pickCluster = (id: string) => {
+    placed.current = new Map();
+    setCluster(id);
+    setPod(null);
+    setNode(null);
+    setSelected(null);
+    setFocus(null);
+  };
+  const openPod = (uid: string) => {
+    setNode(null);
+    setPod(uid);
+  };
   const openNode = (n: string) => {
     setPod(null);
     setNode(n);
-    setTab('Nodes');
-  };
-  const pickCluster = (id: string) => {
-    setCluster(id);
-    setNs('all');
-    setPod(null);
-    setNode(null);
   };
 
-  const warnings = snap ? inNs(snap.events, ns).filter((e) => e.type === 'Warning').length : 0;
+  const card = slots.find((x) => x.id === selected && x.w) ?? slots.find((x) => x.id === 'support' && x.w) ?? slots.find((x) => x.w);
 
   return (
-    <div className={`app k8s ${wide ? 'wide' : 'narrow'} paged`}>
-      <Nav tab={tab} onTab={setTab} clusters={clusters} cluster={cluster} onCluster={pickCluster} ns={ns} onNs={setNs} snap={snap} onPod={setPod} badges={{ Events: warnings }} />
+    <div className={`app k8s ${wide ? 'wide' : 'narrow'}`}>
+      <Nav clusters={clusters} cluster={cluster} onCluster={pickCluster} snap={snap} onPod={openPod} />
       {!snap ? (
-        <main className="page">
-          <p className="muted loading">Connecting to {cluster}…</p>
-        </main>
+        <p className="muted loading">Connecting to {cluster}…</p>
       ) : (
-        <main className="page" key={`${tab}-${cluster}`}>
-          {tab === 'Overview' && <OverviewPage s={snap} ns={ns} onPod={setPod} onNode={openNode} onTab={setTab} />}
-          {tab === 'Nodes' && <NodesPage s={snap} sel={node} onSel={setNode} onPod={setPod} />}
-          {tab === 'Workloads' && <WorkloadsPage s={snap} ns={ns} onPod={setPod} />}
-          {tab === 'Network' && <NetworkPage s={snap} ns={ns} />}
-          {tab === 'Config' && <ConfigPage s={snap} ns={ns} />}
-          {tab === 'Events' && <EventsPage s={snap} ns={ns} onPod={setPod} onNode={openNode} />}
-        </main>
+        <>
+          <ClusterCity key={cluster} snap={snap} slots={slots} live={live} onLive={() => setLive((v) => !v)} selected={selected} onSelect={setSelected} onPod={openPod} wide={wide} focus={focus} />
+          <aside className="side" aria-label="Summary">
+            <div className="ov">
+              <Overview s={snap} slots={slots} focus={focus} onFocus={setFocus} />
+            </div>
+            <ClusterCpu s={snap} />
+            <div className="pair">
+              {card && <WorkloadCard s={snap} slot={card} onPod={openPod} key={card.w!.namespace + card.w!.name} />}
+              <MemoryGauge s={snap} alertAt={alertAt} onAlert={(by) => setAlertAt((v) => Math.min(0.95, Math.max(0.5, Math.round((v + by) * 100) / 100)))} />
+            </div>
+            <LiveEvents s={snap} onPod={openPod} onNode={openNode} />
+          </aside>
+          <div className="bottom">
+            <NodeLoad s={snap} onNode={openNode} />
+            <NamespaceMemory s={snap} />
+          </div>
+        </>
       )}
       {snap && pod && <PodDrawer snap={snap} uid={pod} onClose={() => setPod(null)} onNode={openNode} />}
+      {snap && node && <NodeDrawer snap={snap} name={node} onClose={() => setNode(null)} onPod={openPod} />}
     </div>
   );
 }

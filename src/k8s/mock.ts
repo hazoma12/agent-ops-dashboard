@@ -203,6 +203,7 @@ interface Live {
   pendAt: number;
   nextEvent: number;
   lastCron: number;
+  memSlot: number;
 }
 
 const ip = (r: () => number, a: number) => `10.${a}.${Math.floor(r() * 250) + 2}.${Math.floor(r() * 250) + 2}`;
@@ -301,11 +302,11 @@ function build(spec: ClusterSpec, now: number): Live {
     if (w.kind === 'DaemonSet') {
       const on = spec.nodes.filter((n) => w.everywhere || !n.cp || !workers.length);
       on.forEach((n, i) => addPod(w, `${w.name}-${suffix(r, 5)}`, n.name, i, wAge - r() * DAY));
-      workloads.push({ kind: w.kind, name: w.name, namespace: w.ns, desired: on.length, ready: on.length, upToDate: on.length, images: w.images, selector: { 'app.kubernetes.io/name': w.name }, created: now - wAge });
+      workloads.push({ kind: w.kind, name: w.name, namespace: w.ns, desired: on.length, ready: on.length, upToDate: on.length, images: w.images, selector: { 'app.kubernetes.io/name': w.name }, created: now - wAge, mem: [] });
       continue;
     }
     if (w.kind === 'CronJob') {
-      workloads.push({ kind: w.kind, name: w.name, namespace: w.ns, desired: 0, ready: 0, upToDate: 0, images: w.images, selector: {}, created: now - wAge, schedule: w.schedule, lastRun: 0 });
+      workloads.push({ kind: w.kind, name: w.name, namespace: w.ns, desired: 0, ready: 0, upToDate: 0, images: w.images, selector: {}, created: now - wAge, schedule: w.schedule, lastRun: 0, mem: [] });
       continue;
     }
     const hash = suffix(r, 9 + Math.floor(r() * 2));
@@ -325,6 +326,7 @@ function build(spec: ClusterSpec, now: number): Live {
       images: w.images,
       selector: { 'app.kubernetes.io/name': w.name },
       created: now - wAge,
+      mem: [],
     });
   }
 
@@ -394,9 +396,20 @@ function build(spec: ClusterSpec, now: number): Live {
     events: [],
     history: [],
   };
-  const live: Live = { spec, snap, r, base, crashAt: now, pendAt: now, nextEvent: now + 4000, lastCron: Math.floor(now / (2 * MIN)) };
+  const live: Live = { spec, snap, r, base, crashAt: now, pendAt: now, nextEvent: now + 4000, lastCron: Math.floor(now / (2 * MIN)), memSlot: 0 };
   seedEvents(live, now);
   derive(live);
+  // The last hour of memory per workload, wandering towards today's value.
+  for (const w of workloads) {
+    const cur = wlMem(snap, w);
+    const drift = (r() - 0.5) * 0.18;
+    w.mem = Array.from({ length: 12 }, (_, i) => {
+      const k = (11 - i) / 11;
+      return Math.max(0, Math.round(cur * (1 - drift * k + (r() - 0.5) * 0.06 * (i < 11 ? 1 : 0))));
+    });
+    w.mem[11] = cur;
+  }
+  live.memSlot = Math.floor(now / (5 * MIN));
   // An hour of history, ending at the current values.
   const cpu0 = clusterUse(snap).cpu;
   const mem0 = clusterUse(snap).mem;
@@ -461,6 +474,10 @@ function seedEvents(live: Live, now: number) {
   }
   const certT = now - 3 * HOUR;
   if (spec.ingresses.length) event(live, { type: 'Normal', reason: 'Issuing', kind: 'Certificate', object: `${spec.ingresses[0].namespace}-tls`, namespace: spec.ingresses[0].namespace, message: 'The certificate has been successfully issued', first: certT, last: certT }, now);
+}
+
+function wlMem(s: Snapshot, w: KWorkload) {
+  return s.pods.filter((p) => p.namespace === w.namespace && (p.owner?.name === w.name || (w.kind === 'CronJob' && p.owner?.kind === 'Job' && p.owner.name.startsWith(w.name + '-')))).reduce((a, p) => a + p.mem, 0);
 }
 
 /** Totals that follow from the pods: node use, workload ready counts, endpoints. */
@@ -562,6 +579,15 @@ function step(live: Live, now: number) {
   for (const p of done.slice(3)) s.pods.splice(s.pods.indexOf(p), 1);
 
   derive(live);
+  const slot5 = Math.floor(now / (5 * MIN));
+  for (const w of s.workloads) {
+    if (slot5 !== live.memSlot) {
+      w.mem.push(0);
+      if (w.mem.length > 12) w.mem.shift();
+    }
+    w.mem[w.mem.length - 1] = wlMem(s, w);
+  }
+  live.memSlot = slot5;
   const u = clusterUse(s);
   const m = Math.floor(now / MIN) * MIN;
   const last = s.history[s.history.length - 1];

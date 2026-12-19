@@ -92,6 +92,8 @@ export interface KWorkload {
   images: string[];
   selector: Record<string, string>;
   created: number;
+  /** Memory of all its pods in MiB, oldest first, one point every 5 minutes for the last hour. */
+  mem: number[];
   /** CronJob only. */
   schedule?: string;
   lastRun?: number;

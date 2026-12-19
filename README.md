@@ -10,21 +10,23 @@ npm run dev
 npm run build:single   # dist-single/index.html, the preview
 ```
 
-Screens, each with a 3D view beside a side panel:
+One main screen, laid out like the agent console's home in the design:
 
-| Screen | 3D view | Below it |
-|---|---|---|
-| Overview | one block per node, one tower per pod; height = memory in use, roof = status, rings = needs a look | cluster CPU and memory for the last hour, latest events, namespaces |
-| Nodes | glass shell per node, memory and CPU towers inside, red sheet at 90% | node cards with usage, requests, taints, conditions |
-| Workloads | rows of namespaces, one tower per workload, glass on top = replicas not ready | workloads table, pods table |
-| Network | ingress hosts, then services, then endpoints, joined by the traffic route | ingresses and services |
-| Config | ConfigMaps and Secrets by namespace, height = keys | key names only; values never leave the backend |
-| Events | namespaces by 5-minute slots over the last hour | events table, warnings by reason |
+- **City:** the design's 24 towers, one workload each. The biggest workload by
+  memory takes the tallest tower, a failing one takes the red tower, one that
+  isn't ready takes the lime one, the rest follow by memory. Cards on the
+  failing and not-ready towers open the pod's logs.
+- **Side panel:** workloads, pods, nodes and restarts with healthy and
+  needs-a-look tiles (the workload tiles light their towers), cluster CPU for
+  the last hour, the selected workload's memory with a time scrubber, a memory
+  gauge with a node alert line, and live events.
+- **Below:** node load (memory or CPU per node) and memory by namespace with the
+  change over 30 minutes.
 
-Any pod opens a drawer with its logs (follow, filter, wrap, previous container),
-containers, events and YAML. Cluster picker and namespace filter sit in the top bar.
-Scale, restart, delete, exec, cordon and drain show as disabled: they come with a
-write version.
+Pods open a drawer with logs (follow, filter, wrap, previous container),
+containers, events and YAML; nodes open one with usage, requests and their pods.
+The cluster picker is in the top bar. Scale, restart, delete, exec, cordon and
+drain show as disabled: they come with a write version.
 
 The data is three sample clusters (`src/k8s/mock.ts`), stepped every 2 s, with a
 crash loop after a password rotation, a pod that can't be scheduled, a node under
