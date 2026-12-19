@@ -6,6 +6,8 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { rng, type AgentStatus } from '../data/model';
 
 export interface AgentVis {
@@ -127,7 +129,7 @@ function facade(kind: 'grid' | 'ribs' | 'bands', seed: number): [THREE.Texture, 
   a.width = a.height = e.width = e.height = S;
   const ca = a.getContext('2d')!;
   const ce = e.getContext('2d')!;
-  ca.fillStyle = '#45444d';
+  ca.fillStyle = '#3d3c45';
   ca.fillRect(0, 0, S, S);
   ce.fillStyle = '#000';
   ce.fillRect(0, 0, S, S);
@@ -141,7 +143,7 @@ function facade(kind: 'grid' | 'ribs' | 'bands', seed: number): [THREE.Texture, 
   if (kind === 'grid') {
     for (let y = 0; y < S; y += 20)
       for (let x = 0; x < S; x += 16) {
-        ca.fillStyle = r() < 0.5 ? '#2a2a31' : '#313038';
+        ca.fillStyle = r() < 0.5 ? '#302f37' : '#34333b';
         ca.fillRect(x + 4, y + 5, 8, 11);
       }
     // Lit windows come in short vertical runs, like the design.
@@ -203,7 +205,7 @@ function groundTexture(): THREE.Texture {
       g.fillRect(i * cell, j * cell, cell, cell);
       // A faint inner grid on some slabs.
       if (r() < 0.5) {
-        g.strokeStyle = 'rgba(0,0,0,0.18)';
+        g.strokeStyle = 'rgba(0,0,0,0.1)';
         g.lineWidth = 2;
         for (let k = 1; k < 3; k++) {
           g.beginPath();
@@ -215,8 +217,8 @@ function groundTexture(): THREE.Texture {
         }
       }
     }
-  g.strokeStyle = 'rgba(8,8,12,0.9)';
-  g.lineWidth = 5;
+  g.strokeStyle = 'rgba(8,8,12,0.5)';
+  g.lineWidth = 3;
   for (let k = 0; k <= 4; k++) {
     g.beginPath();
     g.moveTo(k * cell, 0);
@@ -247,28 +249,25 @@ function glowTexture(): THREE.Texture {
   return new THREE.CanvasTexture(c);
 }
 
-/** Box with UVs in world units, so façade textures tile at the same scale. */
-function towerGeometry(w: number, h: number, d: number, u0: number, v0: number): THREE.BoxGeometry {
-  const g = new THREE.BoxGeometry(w, h, d);
+/** Tower body with softly rounded edges, base at y = 0. Façade UVs come from the shader. */
+function towerGeo(w: number, h: number, d: number): THREE.BufferGeometry {
+  const g = new RoundedBoxGeometry(w, h, d, 2, Math.min(0.07, h / 4));
   g.translate(0, h / 2, 0);
-  const uv = g.getAttribute('uv') as THREE.BufferAttribute;
-  // Face order: +x, -x, +y, -y, +z, -z; four vertices each.
-  const spans: [number, number][] = [
-    [d, h],
-    [d, h],
-    [w, d],
-    [w, d],
-    [w, h],
-    [w, h],
-  ];
-  for (let f = 0; f < 6; f++) {
-    const [su, sv] = spans[f];
-    for (let k = 0; k < 4; k++) {
-      const i = f * 4 + k;
-      uv.setXY(i, uv.getX(i) * su + u0 + f * 1.7, uv.getY(i) * sv + v0);
-    }
-  }
   return g;
+}
+
+/** Soft dark patch under a building, a cheap stand-in for ambient occlusion. */
+function aoTexture(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  const grd = g.createRadialGradient(64, 64, 18, 64, 64, 64);
+  grd.addColorStop(0, 'rgba(0,0,0,0.85)');
+  grd.addColorStop(0.55, 'rgba(0,0,0,0.45)');
+  grd.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
 }
 
 // ---- scene -------------------------------------------------------------------
@@ -281,6 +280,7 @@ interface Tower {
   glassMat: THREE.MeshBasicMaterial;
   edgeMat: THREE.LineBasicMaterial;
   strip: THREE.Mesh | null;
+  builtH: number;
   h: number;
   w: number;
   d: number;
@@ -307,9 +307,20 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.2;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  // The city is still most of the time, so the shadow map is redrawn only
+  // when a tower grows.
+  renderer.shadowMap.autoUpdate = false;
 
   const scene = new THREE.Scene();
   scene.fog = new THREE.Fog(0x0b0a0e, 125, 175);
+  // Soft studio reflections on glass and metal.
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  pmrem.dispose();
+  scene.environment = envTex;
+  scene.environmentIntensity = 0.32;
 
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
   const target = BASE_TARGET.clone();
@@ -321,12 +332,24 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
 
   // Lights: cool key from the upper left, violet bounce from the streets.
   const params = new URLSearchParams(location.search);
-  scene.add(new THREE.AmbientLight(0x6a6a76, 0.6));
-  const hemi = new THREE.HemisphereLight(0xa4a3b4, 0x1c1a24, 0.45);
+  scene.add(new THREE.AmbientLight(0x6a6a76, 0.32));
+  const hemi = new THREE.HemisphereLight(0xa4a3b4, 0x1c1a24, 0.3);
   scene.add(hemi);
   const key = new THREE.DirectionalLight(0xe4e2ff, 1.7);
   key.position.set(-14, 50, 40);
-  scene.add(key);
+  key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.camera.left = -58;
+  key.shadow.camera.right = 58;
+  key.shadow.camera.top = 58;
+  key.shadow.camera.bottom = -58;
+  key.shadow.camera.near = 1;
+  key.shadow.camera.far = 140;
+  key.shadow.bias = -0.0004;
+  key.shadow.normalBias = 0.03;
+  key.shadow.radius = 5;
+  key.shadow.intensity = 0.75;
+  scene.add(key, key.target);
   const rim = new THREE.DirectionalLight(0x8f6bff, 0.12);
   rim.position.set(40, 10, -20);
   scene.add(rim);
@@ -336,10 +359,20 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
   groundTex.repeat.set((2 * ext) / 14, (2 * ext) / 14);
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(ext * 2, ext * 2),
-    new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.8, metalness: 0.15 }),
+    new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.72, metalness: 0.2 }),
   );
   ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
   scene.add(ground);
+  const aoMat = new THREE.MeshBasicMaterial({ map: aoTexture(), transparent: true, depthWrite: false, opacity: 0.75 });
+  const aoGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  const addAO = (x: number, z: number, w: number, d: number) => {
+    const m = new THREE.Mesh(aoGeo, aoMat);
+    m.position.set(x, 0.01, z);
+    m.scale.set(w + 1.6, 1, d + 1.6);
+    m.renderOrder = -1;
+    scene.add(m);
+  };
 
   // Façade materials.
   const kinds = ['grid', 'ribs', 'bands'] as const;
@@ -350,9 +383,9 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
       map,
       emissive: 0xffffff,
       emissiveMap: em,
-      emissiveIntensity: 0.9,
-      roughness: 0.62,
-      metalness: 0.15,
+      emissiveIntensity: 0.95,
+      roughness: 0.42,
+      metalness: 0.35,
     });
   });
   // Violet light from the streets on the lower floors, as in the design.
@@ -362,7 +395,7 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
   for (const m of sideMats) {
     m.onBeforeCompile = (sh) => {
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying float vWorldY;')
+        .replace('#include <common>', '#include <common>\nvarying float vWorldY;\nvarying float vNy;')
         .replace(
           '#include <worldpos_vertex>',
           `#include <worldpos_vertex>
@@ -371,16 +404,20 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
           vec2 wuv = vec2(abs(wn.x) > 0.5 ? wpos.z * sign(wn.x) : -wpos.x * sign(wn.z), wpos.y);
           vMapUv = (mapTransform * vec3(wuv, 1.0)).xy;
           vEmissiveMapUv = (emissiveMapTransform * vec3(wuv, 1.0)).xy;
-          vWorldY = wpos.y;`,
+          vWorldY = wpos.y;
+          vNy = wn.y;`,
         );
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying float vWorldY;')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(0.30, 0.15, 0.8) * 0.04 * smoothstep(1.4, 0.0, vWorldY);');
+        .replace('#include <common>', '#include <common>\nvarying float vWorldY;\nvarying float vNy;')
+        // Roofs: plain lighter concrete, no windows.
+        .replace('#include <map_fragment>', '#include <map_fragment>\nfloat roof = smoothstep(0.55, 0.8, vNy);\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.085, 0.083, 0.1), roof);')
+        .replace(
+          '#include <emissivemap_fragment>',
+          '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= 1.0 - roof;\ntotalEmissiveRadiance += vec3(0.30, 0.15, 0.8) * 0.05 * smoothstep(1.4, 0.0, vWorldY);',
+        );
     };
   }
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0x6a6974, roughness: 0.55, metalness: 0.15 });
   const roofInsetMat = new THREE.MeshStandardMaterial({ color: 0x2a2930, roughness: 0.7, metalness: 0.1 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x0e0d12 });
   const insetGeo = new THREE.BoxGeometry(1, 0.06, 1);
 
   const r = rng(1234);
@@ -413,15 +450,19 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
         const front = THREE.MathUtils.clamp(1.15 - (i + j) * 0.16, 0.35, 1.15);
         const h = id ? 6 : front * (tall < 0.55 ? 0.5 + r() * 1.1 : tall < 0.88 ? 1.6 + r() * 1.6 : 3.2 + r() * 2.6 * (dist > 2 ? 1.2 : 0.7));
         const mat = sideMats[id ? Math.floor(r() * 2) : Math.floor(r() * 3)];
-        const geo = towerGeometry(fw, 1, fd, r() * 8, r() * 8);
-        const mesh = new THREE.Mesh(geo, [mat, mat, roofMat, darkMat, mat, mat]);
+        r();
+        r();
+        const mesh = new THREE.Mesh(towerGeo(fw, id ? 0.5 : h, fd), mat);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
         const x = fixed ? lot.x : lot.x + (lot.w - fw) * (r() - 0.5) * 0.5;
         const z = fixed ? lot.z : lot.z + (lot.d - fd) * (r() - 0.5) * 0.5;
-        mesh.position.set(x, 0.12, z);
+        mesh.position.set(x, 0, z);
+        addAO(x, z, fw, fd);
         if (!id) {
           // Filler: bake the height into the geometry, add a roof inset.
-          geo.dispose();
-          mesh.geometry = towerGeometry(fw, h, fd, r() * 8, r() * 8);
+          r();
+          r();
           city.add(mesh);
           addRoof(mesh, fw, fd, h);
           // A few stepped tops.
@@ -429,7 +470,11 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
             const tw = fw * 0.6;
             const td = fd * 0.6;
             const th = 0.6 + r() * 1.2;
-            const top = new THREE.Mesh(towerGeometry(tw, th, td, r() * 8, r() * 8), [mat, mat, roofMat, darkMat, mat, mat]);
+            r();
+            r();
+            const top = new THREE.Mesh(towerGeo(tw, th, td), mat);
+            top.castShadow = true;
+            top.receiveShadow = true;
             top.position.y = h;
             mesh.add(top);
             addRoof(top, tw, td, th);
@@ -440,9 +485,9 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
         city.add(mesh);
         // Agent tower: height is animated, so scale a unit-high box.
         const crown = new THREE.Group();
-        const crownCore = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.72, 0.62, 1.55), toneMapped: false, transparent: true });
-        const core = new THREE.Mesh(new THREE.BoxGeometry(fw * 0.56, 0.28, fd * 0.56), crownCore);
-        core.position.y = 0.14;
+        const crownCore = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.66, 0.56, 1.45), toneMapped: false, transparent: true });
+        const core = new THREE.Mesh(new RoundedBoxGeometry(fw * 0.56, 0.24, fd * 0.56, 2, 0.05), crownCore);
+        core.position.y = 0.12;
         crown.add(core);
         const glassMat = new THREE.MeshBasicMaterial({
           color: 0x7b5cff,
@@ -468,10 +513,10 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
             new THREE.BoxGeometry(0.04, 1, 0.04).translate(0, 0.5, 0),
             new THREE.MeshBasicMaterial({ color: new THREE.Color(0.75, 0.7, 1.3), toneMapped: false }),
           );
-          strip.position.set(x + fw * 0.18, 0.12, z + fd / 2 + 0.03);
+          strip.position.set(x + fw * 0.18, 0, z + fd / 2 + 0.03);
           city.add(strip);
         }
-        towers.set(id, { id, mesh, crown, crownCore, glassMat, edgeMat, strip, h: 0.5, w: fw, d: fd, x, z, targetH: 6, glow: 0, targetGlow: 0 });
+        towers.set(id, { id, mesh, crown, crownCore, glassMat, edgeMat, strip, builtH: 0.5, h: 0.5, w: fw, d: fd, x, z, targetH: 6, glow: 0, targetGlow: 0 });
       });
     }
 
@@ -573,7 +618,9 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
 
   // ---- composer ---------------------------------------------------------------
 
-  const composer = new EffectComposer(renderer);
+  // Multisampled, half-float target: smooth edges and clean bloom.
+  const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+  const composer = new EffectComposer(renderer, rt);
   composer.addPass(new RenderPass(scene, camera));
   const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.42, 0.2, 0.86);
   if (params.get('bloom') !== '0') composer.addPass(bloom);
@@ -584,11 +631,13 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
   let W = 1;
   let H = 1;
   let upp = 0.043; // world units per pixel at zoom 1
+  // Resolution steps down on slow devices so motion stays smooth.
+  let dprCap = 2;
   const resize = () => {
     const el = canvas.parentElement!;
     W = Math.max(1, el.clientWidth);
     H = Math.max(1, el.clientHeight);
-    const dpr = Math.min(window.devicePixelRatio || 1, W < 700 ? 2 : 1.75);
+    const dpr = Math.min(window.devicePixelRatio || 1, W < 700 ? 2 : 1.75, dprCap);
     renderer.setPixelRatio(dpr);
     renderer.setSize(W, H, false);
     composer.setPixelRatio(dpr);
@@ -660,7 +709,6 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
     const m = right.multiplyScalar(-dx * k).add(fwd.multiplyScalar((-dy * k) / Math.sin(EL)));
     const lim = N * P * 0.7;
     targetTo.set(THREE.MathUtils.clamp(from.tx + m.x, -lim, lim), 0, THREE.MathUtils.clamp(from.tz + m.z, -lim, lim));
-    target.copy(targetTo);
     dirty = true;
   };
 
@@ -674,7 +722,7 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
     }
     // On touch, one finger scrolls the page; two fingers move the map.
     if (e.pointerType === 'touch') return;
-    drag = { x: e.clientX, y: e.clientY, tx: target.x, tz: target.z, moved: false, id: e.pointerId };
+    drag = { x: e.clientX, y: e.clientY, tx: targetTo.x, tz: targetTo.z, moved: false, id: e.pointerId };
     canvas.setPointerCapture(e.pointerId);
   };
   const onMove = (e: PointerEvent) => {
@@ -743,6 +791,9 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
 
   const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
   let dirty = true;
+  let shadowsDirty = true;
+  let frames = 0;
+  let slowFrames = 0;
   let raf = 0;
   let last = performance.now();
   let visible = true;
@@ -772,7 +823,8 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
       moving = true;
     }
     if (target.distanceToSquared(targetTo) > 1e-6) {
-      target.lerp(targetTo, ease);
+      // Panning follows the finger closely but still glides.
+      target.lerp(targetTo, drag ? 1 - Math.pow(0.00002, raw) : ease);
       moving = true;
     }
     if (Math.abs(az - azTo) > 1e-5) {
@@ -786,13 +838,19 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
       if (Math.abs(dh) > 1e-3 || Math.abs(dg) > 1e-3) moving = true;
       t.h += dh * ease;
       t.glow += dg * ease;
-      t.mesh.scale.y = t.h;
-      t.crown.position.set(t.x, 0.12 + t.h, t.z);
+      // Rebuild rather than scale, so the rounded edges keep their size.
+      if (Math.abs(t.h - t.builtH) > 0.12 || (Math.abs(dh) < 1e-3 && t.builtH !== t.h)) {
+        t.mesh.geometry.dispose();
+        t.mesh.geometry = towerGeo(t.w, t.h, t.d);
+        t.builtH = t.h;
+        shadowsDirty = true;
+      }
+      t.crown.position.set(t.x, t.h, t.z);
       const st = statusOf.get(t.id);
       const pulse = st === 'approval' || st === 'failed' ? 0.75 + 0.25 * Math.sin(now / 380) : 1;
       const sel = selected === t.id || hovered === t.id ? 1.35 : 1;
       t.crownCore.opacity = t.glow;
-      t.crownCore.color.setRGB(0.72 * pulse * sel, 0.62 * pulse * sel, 1.55 * pulse * sel);
+      t.crownCore.color.setRGB(0.66 * pulse * sel, 0.56 * pulse * sel, 1.45 * pulse * sel);
       t.glassMat.opacity = 0.16 * t.glow * sel;
       t.edgeMat.opacity = 0.4 * t.glow;
       if (t.strip) {
@@ -826,17 +884,35 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
     });
     pulses.instanceMatrix.needsUpdate = true;
 
+    // Watch frame time over ~2 s of motion and drop resolution if it lags.
+    if (moving) {
+      slowFrames += raw > 0.028 ? 1 : 0;
+      frames += 1;
+      if (frames >= 120) {
+        if (slowFrames > 60 && dprCap > 1) {
+          dprCap = Math.max(1, Math.min(dprCap, window.devicePixelRatio || 1) - 0.5);
+          resize();
+        }
+        frames = 0;
+        slowFrames = 0;
+      }
+    }
+    if (shadowsDirty) {
+      renderer.shadowMap.needsUpdate = true;
+      shadowsDirty = false;
+      dirty = true;
+    }
     if (moving || dirty) {
       updateCamera();
       composer.render();
       dirty = false;
       // Anchor points for the HTML labels.
       for (const t of towers.values()) {
-        v.set(t.x - t.w * 0.08, 0.12 + t.h * 0.86, t.z + t.d / 2);
+        v.set(t.x - t.w * 0.08, t.h * 0.86, t.z + t.d / 2);
         v.project(camera);
         const x = (v.x * 0.5 + 0.5) * W;
         const y = (-v.y * 0.5 + 0.5) * H;
-        v.set(t.x, 0.12 + t.h + 1.1, t.z).project(camera);
+        v.set(t.x, t.h + 1.1, t.z).project(camera);
         projected[t.id] = { x, y, topY: (-v.y * 0.5 + 0.5) * H, visible: x > -40 && x < W + 40 && y > -40 && y < H + 40 };
       }
       opts.onProject(projected);
@@ -913,6 +989,8 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
         }
       });
       composer.dispose();
+      rt.dispose();
+      envTex.dispose();
       renderer.dispose();
     },
   };
