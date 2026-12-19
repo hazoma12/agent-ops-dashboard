@@ -41,6 +41,42 @@ export interface Notice {
   agent: string;
 }
 
+export type IncidentStatus = 'open' | 'acknowledged' | 'resolved';
+export interface IncidentEvent {
+  /** Minutes before the demo's "now". */
+  ago: number;
+  text: string;
+}
+export interface Incident {
+  id: string;
+  agent: string;
+  title: string;
+  severity: 'high' | 'medium' | 'low';
+  status: IncidentStatus;
+  /** Minutes before the demo's "now". */
+  startedAgo: number;
+  events: IncidentEvent[];
+}
+
+export interface ApprovalItem {
+  id: string;
+  agent: string;
+  action: string;
+  amount: number;
+  reason: string;
+  /** Minutes before the demo's "now". */
+  ago: number;
+  status: 'pending' | 'approved' | 'declined';
+}
+
+export interface Settings {
+  workspace: string;
+  autoApprove: number;
+  refreshSec: number;
+  models: Record<string, boolean>;
+  notify: { failures: boolean; approvals: boolean; budget: boolean; digest: boolean };
+}
+
 export interface State {
   live: boolean;
   tick: number;
@@ -60,6 +96,9 @@ export interface State {
   latency: { p50: number[]; p95: number[]; base50: number; base95: number };
   notices: Notice[];
   nextTaskId: number;
+  incidents: Incident[];
+  approvals: ApprovalItem[];
+  settings: Settings;
 }
 
 /** Index of the current hour in Agent.hourly (06:00 + 8h = 14:00). */
@@ -186,6 +225,73 @@ export function initialState(): State {
       { id: 3, tone: 'good', title: 'Support Agent is healthy', body: '18 runs in the last hour, no errors.', agent: 'support' },
     ],
     nextTaskId: 4,
+    // One open incident per failed agent, so the Incidents page and the
+    // Failed counter always agree.
+    incidents: [
+      {
+        id: 'INC-214',
+        agent: 'research',
+        title: 'Source fetch timed out',
+        severity: 'high',
+        status: 'open',
+        startedAgo: 18,
+        events: [
+          { ago: 18, text: 'Run R-48127 failed: fetch to source timed out after 30s' },
+          { ago: 17, text: 'Automatic retry 1 of 2 failed the same way' },
+          { ago: 16, text: 'Agent paused, retry ready' },
+        ],
+      },
+      {
+        id: 'INC-213',
+        agent: 'pricing',
+        title: 'Price feed returned stale data',
+        severity: 'medium',
+        status: 'open',
+        startedAgo: 42,
+        events: [
+          { ago: 42, text: 'Validation failed: feed timestamp older than 2 hours' },
+          { ago: 41, text: 'Agent stopped before writing prices' },
+        ],
+      },
+      {
+        id: 'INC-212',
+        agent: 'insights',
+        title: 'Tool error: warehouse query over limit',
+        severity: 'low',
+        status: 'acknowledged',
+        startedAgo: 95,
+        events: [
+          { ago: 95, text: 'warehouse.query rejected: scan exceeds 50 GB limit' },
+          { ago: 70, text: 'Acknowledged by on-call' },
+        ],
+      },
+      {
+        id: 'INC-209',
+        agent: 'support',
+        title: 'Latency above 4s for 10 minutes',
+        severity: 'medium',
+        status: 'resolved',
+        startedAgo: 260,
+        events: [
+          { ago: 260, text: 'p95 latency crossed 4s' },
+          { ago: 248, text: 'Model fallback switched on' },
+          { ago: 244, text: 'Latency back under 2s, resolved' },
+        ],
+      },
+    ],
+    approvals: [
+      { id: 'APR-88', agent: 'billing', action: 'Refund $10,000 · Order #48213', amount: 10000, reason: 'Over the $2,500 auto-approve limit', ago: 6, status: 'pending' },
+      { id: 'APR-87', agent: 'refunds', action: 'Refund $1,900 · Order #48177', amount: 1900, reason: 'Under the limit, approved by policy', ago: 52, status: 'approved' },
+      { id: 'APR-86', agent: 'outreach', action: 'Email 4,200 leads · Winter promo', amount: 0, reason: 'Bulk send over 1,000 recipients', ago: 130, status: 'approved' },
+      { id: 'APR-85', agent: 'billing', action: 'Credit $3,400 · Acme Corp', amount: 3400, reason: 'Over the $2,500 auto-approve limit', ago: 205, status: 'declined' },
+    ],
+    settings: {
+      workspace: 'Acme operations',
+      autoApprove: 2500,
+      refreshSec: 2,
+      models: { 'Atlas L': true, 'Atlas S': true, 'Nova M': true, 'Local 70B': true },
+      notify: { failures: true, approvals: true, budget: true, digest: false },
+    },
   };
 }
 
@@ -289,7 +395,28 @@ export function retryAgent(s: State, id: string): State {
     agents: s.agents.map((a) => (a.id === id ? { ...a, status: 'running' } : a)),
     notices: s.notices.filter((n) => n.agent !== id || n.tone !== 'bad'),
     tasks: s.tasks.map((t) => (t.agent === id && t.state === 'failed' ? { ...t, state: 'running', seconds: 0.1 } : t)),
+    incidents: s.incidents.map((i) =>
+      i.agent === id && i.status !== 'resolved'
+        ? { ...i, status: 'resolved', events: [...i.events, { ago: 0, text: 'Retried from the console, agent running again' }] }
+        : i,
+    ),
   };
+}
+
+export function setIncident(s: State, id: string, status: IncidentStatus): State {
+  const inc = s.incidents.find((i) => i.id === id);
+  if (!inc) return s;
+  // Resolving an incident retries its agent, so the Failed counter follows.
+  if (status === 'resolved') return retryAgent(s, inc.agent);
+  return {
+    ...s,
+    incidents: s.incidents.map((i) => (i.id === id ? { ...i, status, events: [...i.events, { ago: 0, text: 'Acknowledged from the console' }] } : i)),
+  };
+}
+
+/** Start or stop an agent by hand from the Agents page. */
+export function setAgentRunning(s: State, id: string, on: boolean): State {
+  return { ...s, agents: s.agents.map((a) => (a.id === id && (a.status === 'running' || a.status === 'idle') ? { ...a, status: on ? 'running' : 'idle' } : a)) };
 }
 
 export function resolveApproval(s: State, id: string, approve: boolean): State {
@@ -300,6 +427,7 @@ export function resolveApproval(s: State, id: string, approve: boolean): State {
     tasks: s.tasks.map((t) =>
       t.agent === id && t.state === 'approval' ? { ...t, state: approve ? 'running' : 'done', seconds: approve ? 0.1 : 0, title: approve ? t.title : t.title + ' · declined' } : t,
     ),
+    approvals: s.approvals.map((a) => (a.agent === id && a.status === 'pending' ? { ...a, status: approve ? 'approved' : 'declined', ago: 0 } : a)),
   };
 }
 

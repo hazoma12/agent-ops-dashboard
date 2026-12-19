@@ -21,9 +21,10 @@ interface Props {
   onDismiss: (id: number) => void;
   onTab: (t: string) => void;
   tab: string;
+  badges: Record<string, number>;
 }
 
-export function Nav({ agents, notices, onPick, onDismiss, onTab, tab }: Props) {
+export function Nav({ agents, notices, onPick, onDismiss, onTab, tab, badges }: Props) {
   const [pop, setPop] = useState<'search' | 'bell' | null>(null);
   const [q, setQ] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -51,6 +52,11 @@ export function Nav({ agents, notices, onPick, onDismiss, onTab, tab }: Props) {
         {TABS.map((t) => (
           <button key={t} type="button" className={t === tab ? 'tab on' : 'tab'} aria-current={t === tab ? 'page' : undefined} onClick={() => onTab(t)}>
             {t}
+            {badges[t] > 0 && (
+              <span className="tab-badge" aria-label={`${badges[t]} waiting`}>
+                {badges[t]}
+              </span>
+            )}
           </button>
         ))}
       </nav>

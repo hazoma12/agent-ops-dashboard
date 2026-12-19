@@ -14,6 +14,8 @@ interface Props {
   wide: boolean;
   /** Status the side panel asked to highlight. */
   focus: Agent['status'] | null;
+  /** Another page is open: keep the scene, stop drawing it. */
+  hidden?: boolean;
 }
 
 /** Agents that always carry a label, with where the card sits from the dot. */
@@ -36,7 +38,7 @@ function labelFor(a: Agent) {
   }
 }
 
-export function CityView({ agents, live, selected, onSelect, dispatch, wide, focus }: Props) {
+export function CityView({ agents, live, selected, onSelect, dispatch, wide, focus, hidden }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const cityRef = useRef<CityHandle | null>(null);
   const labelRefs = useRef(new Map<string, HTMLDivElement>());
@@ -110,7 +112,7 @@ export function CityView({ agents, live, selected, onSelect, dispatch, wide, foc
     cityRef.current?.setSelected(selected);
     if (selected) cityRef.current?.focus(selected);
   }, [selected]);
-  useEffect(() => cityRef.current?.resize(), [wide]);
+  useEffect(() => cityRef.current?.resize(), [wide, hidden]);
 
   useEffect(() => {
     if (!menu && !open) return;
@@ -142,7 +144,7 @@ export function CityView({ agents, live, selected, onSelect, dispatch, wide, foc
   };
 
   return (
-    <section className="city" aria-label="Agent city">
+    <section className="city" aria-label="Agent city" hidden={hidden}>
       <canvas ref={canvasRef} className="city-canvas" aria-hidden="true" />
       <div className="city-shade" aria-hidden="true" />
       {failed && <p className="city-fallback">The 3D city needs WebGL, which this browser has turned off.</p>}
