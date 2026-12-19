@@ -8,7 +8,8 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { rng, type AgentStatus } from '../data/model';
+import { AGENT_IDS, rng, type AgentStatus } from '../data/model';
+import { AZ_DEG, BASE_TARGET as BT, DESIGN_BUILDINGS, DESIGN_LINES, EL_DEG, UPP, inDesignView } from './layout';
 
 export interface AgentVis {
   id: string;
@@ -50,9 +51,9 @@ export interface CityHandle {
 const P = 7; // block pitch (block + street)
 const B = 5.1; // block size
 const N = 5; // blocks from centre to edge, so the grid is 11 x 11
-const AZ = THREE.MathUtils.degToRad(45); // camera azimuth from +x towards +z
-const EL = THREE.MathUtils.degToRad(39); // camera elevation
-const BASE_TARGET = new THREE.Vector3(0.5, 0, 0.5);
+const AZ = THREE.MathUtils.degToRad(AZ_DEG); // camera azimuth from +x towards +z
+const EL = THREE.MathUtils.degToRad(EL_DEG); // camera elevation
+const BASE_TARGET = new THREE.Vector3(...BT);
 
 interface Lot {
   x: number;
@@ -62,41 +63,6 @@ interface Lot {
   bi: number;
   bj: number;
 }
-
-/** Where each agent stands: block (i, j) and which lot in it. */
-const AGENT_SPOTS: Record<string, [number, number, number]> = {
-  support: [1, 0, 0],
-  research: [-1, 2, 0],
-  billing: [2, 0, 0],
-  lead: [-2, 3, 0],
-  triage: [0, 1, 0],
-  onboarding: [3, 2, 0],
-  docs: [-1, -1, 1],
-  qa: [1, -2, 0],
-  ops: [-2, 1, 1],
-  translate: [3, 0, 0],
-  summarize: [1, 2, 0],
-  refunds: [2, 1, 0],
-  search: [-1, 0, 0],
-  sales: [0, 0, 0],
-  security: [-3, 0, 0],
-  scheduler: [2, 2, 1],
-  retention: [-2, 2, 0],
-  pricing: [3, -1, 0],
-  compliance: [0, -2, 1],
-  data: [-1, -2, 0],
-  routing: [1, 1, 1],
-  insights: [4, -2, 0],
-  outreach: [0, 2, 1],
-  moderation: [3, 1, 1],
-};
-
-/** The three labelled towers sit exactly where the design has them. */
-const FIXED: Record<string, [number, number]> = {
-  support: [5.9, 0.3],
-  research: [-6.3, 12.9],
-  billing: [13.7, -0.3],
-};
 
 function lotsFor(bi: number, bj: number, r: () => number): Lot[] {
   const cx = bi * P;
@@ -200,7 +166,7 @@ function groundTexture(): THREE.Texture {
   const cell = S / 4;
   for (let i = 0; i < 4; i++)
     for (let j = 0; j < 4; j++) {
-      const v = 52 + Math.round(r() * 9);
+      const v = 40 + Math.round(r() * 7);
       g.fillStyle = `rgb(${v},${v - 1},${v + 5})`;
       g.fillRect(i * cell, j * cell, cell, cell);
       // A faint inner grid on some slabs.
@@ -320,7 +286,7 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
   const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   pmrem.dispose();
   scene.environment = envTex;
-  scene.environmentIntensity = 0.32;
+  scene.environmentIntensity = 0.26;
 
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
   const target = BASE_TARGET.clone();
@@ -424,8 +390,9 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
   const city = new THREE.Group();
   scene.add(city);
   const towers = new Map<string, Tower>();
-  const spotOf = new Map<string, string>();
-  for (const [id, [i, j, k]] of Object.entries(AGENT_SPOTS)) spotOf.set(`${i},${j},${k}`, id);
+  const placed: { x: number; z: number; w: number; d: number }[] = [];
+  const free = (x: number, z: number, w: number, d: number) =>
+    placed.every((p) => Math.abs(p.x - x) > (p.w + w) / 2 + 0.4 || Math.abs(p.z - z) > (p.d + d) / 2 + 0.4);
 
   const addRoof = (parent: THREE.Object3D, w: number, d: number, h: number) => {
     const inset = new THREE.Mesh(insetGeo, roofInsetMat);
@@ -434,138 +401,159 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
     parent.add(inset);
   };
 
-  for (let i = -N; i <= N; i++)
-    for (let j = -N; j <= N; j++) {
-      let lots = lotsFor(i, j, r);
-      const fixed = Object.entries(FIXED).find(([id]) => AGENT_SPOTS[id][0] === i && AGENT_SPOTS[id][1] === j);
-      if (fixed) lots = [{ x: fixed[1][0], z: fixed[1][1], w: 3.4, d: 3.4, bi: i, bj: j }];
-      lots.forEach((lot, k) => {
-        const id = spotOf.get(`${i},${j},${k}`);
-        const dist = Math.hypot(i, j);
-        if (!id && r() < 0.3) return; // a plaza
-        const fw = id ? Math.min(lot.w * 0.8, 3.1) : Math.min(lot.w * (0.55 + r() * 0.3), 3.8);
-        const fd = id ? Math.min(lot.d * 0.8, 3.1) : Math.min(lot.d * (0.55 + r() * 0.3), 3.8);
-        const tall = r();
-        // Keep the front of the view low, so the lit streets show.
-        const front = THREE.MathUtils.clamp(1.15 - (i + j) * 0.16, 0.35, 1.15);
-        const h = id ? 6 : front * (tall < 0.55 ? 0.5 + r() * 1.1 : tall < 0.88 ? 1.6 + r() * 1.6 : 3.2 + r() * 2.6 * (dist > 2 ? 1.2 : 0.7));
-        const mat = sideMats[id ? Math.floor(r() * 2) : Math.floor(r() * 3)];
-        r();
-        r();
-        const mesh = new THREE.Mesh(towerGeo(fw, id ? 0.5 : h, fd), mat);
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        const x = fixed ? lot.x : lot.x + (lot.w - fw) * (r() - 0.5) * 0.5;
-        const z = fixed ? lot.z : lot.z + (lot.d - fd) * (r() - 0.5) * 0.5;
-        mesh.position.set(x, 0, z);
-        addAO(x, z, fw, fd);
-        if (!id) {
-          // Filler: bake the height into the geometry, add a roof inset.
-          r();
-          r();
-          city.add(mesh);
-          addRoof(mesh, fw, fd, h);
-          // A few stepped tops.
-          if (h > 3 && r() < 0.35) {
-            const tw = fw * 0.6;
-            const td = fd * 0.6;
-            const th = 0.6 + r() * 1.2;
-            r();
-            r();
-            const top = new THREE.Mesh(towerGeo(tw, th, td), mat);
-            top.castShadow = true;
-            top.receiveShadow = true;
-            top.position.y = h;
-            mesh.add(top);
-            addRoof(top, tw, td, th);
-          }
-          return;
-        }
-        mesh.userData.agent = id;
-        city.add(mesh);
-        // Agent tower: height is animated, so scale a unit-high box.
-        const crown = new THREE.Group();
-        const crownCore = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.66, 0.56, 1.45), toneMapped: false, transparent: true });
-        const core = new THREE.Mesh(new RoundedBoxGeometry(fw * 0.56, 0.24, fd * 0.56, 2, 0.05), crownCore);
-        core.position.y = 0.12;
-        crown.add(core);
-        const glassMat = new THREE.MeshBasicMaterial({
-          color: 0x7b5cff,
-          transparent: true,
-          opacity: 0.16,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-        });
-        const glassGeo = new THREE.BoxGeometry(fw * 0.74, 0.85, fd * 0.74);
-        glassGeo.translate(0, 0.5, 0);
-        crown.add(new THREE.Mesh(glassGeo, glassMat));
-        const edgeMat = new THREE.LineBasicMaterial({ color: new THREE.Color(0.8, 0.72, 1.4), transparent: true, opacity: 0.4, toneMapped: false });
-        crown.add(new THREE.LineSegments(new THREE.EdgesGeometry(glassGeo), edgeMat));
-        const rimInset = new THREE.Mesh(insetGeo, roofInsetMat);
-        rimInset.scale.set(fw - 0.3, 1, fd - 0.3);
-        rimInset.position.y = 0.01;
-        crown.add(rimInset);
-        city.add(crown);
-        // A thin vertical data strip on one corner of the busiest towers.
-        let strip: THREE.Mesh | null = null;
-        if (id === 'support') {
-          strip = new THREE.Mesh(
-            new THREE.BoxGeometry(0.04, 1, 0.04).translate(0, 0.5, 0),
-            new THREE.MeshBasicMaterial({ color: new THREE.Color(0.75, 0.7, 1.3), toneMapped: false }),
-          );
-          strip.position.set(x + fw * 0.18, 0, z + fd / 2 + 0.03);
-          city.add(strip);
-        }
-        towers.set(id, { id, mesh, crown, crownCore, glassMat, edgeMat, strip, builtH: 0.5, h: 0.5, w: fw, d: fd, x, z, targetH: 6, glow: 0, targetGlow: 0 });
-      });
+  const addFiller = (x: number, z: number, fw: number, fd: number, h: number, mat: THREE.Material, stepped: boolean) => {
+    const mesh = new THREE.Mesh(towerGeo(fw, h, fd), mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.position.set(x, 0, z);
+    addAO(x, z, fw, fd);
+    city.add(mesh);
+    addRoof(mesh, fw, fd, h);
+    if (stepped) {
+      const tw = fw * 0.6;
+      const td = fd * 0.6;
+      const th = 0.6 + r() * 1.2;
+      const top = new THREE.Mesh(towerGeo(tw, th, td), mat);
+      top.castShadow = true;
+      top.receiveShadow = true;
+      top.position.y = h;
+      mesh.add(top);
+      addRoof(top, tw, td, th);
     }
-
-  // ---- streets: lit lines, nodes and pulses ---------------------------------
-
-  // Street centre lines sit between blocks, at (k + 0.5) * P.
-  const M = N; // nodes from -M-1..M on each axis
-  const nodeIndex = (i: number, j: number) => (i + M + 1) * (2 * M + 3) + (j + M + 1);
-  const nodePos = (i: number, j: number): [number, number] => [(i + 0.5) * P, (j + 0.5) * P];
-  const lit = new Set<string>();
-  const edges: Edge[] = [];
-  const adj = new Map<number, number[]>();
-  const addEdge = (i1: number, j1: number, i2: number, j2: number) => {
-    const key = `${i1},${j1}-${i2},${j2}`;
-    const rev = `${i2},${j2}-${i1},${j1}`;
-    if (lit.has(key) || lit.has(rev)) return;
-    lit.add(key);
-    const [ax, az2] = nodePos(i1, j1);
-    const [bx, bz] = nodePos(i2, j2);
-    const e: Edge = { a: nodeIndex(i1, j1), b: nodeIndex(i2, j2), ax, az: az2, bx, bz, len: Math.hypot(bx - ax, bz - az2) };
-    const idx = edges.push(e) - 1;
-    for (const n of [e.a, e.b]) adj.set(n, [...(adj.get(n) ?? []), idx]);
+    placed.push({ x, z, w: fw, d: fd });
   };
-  // Two long avenues through the middle, then random walks branching off.
-  for (let i = -M - 1; i < M; i++) addEdge(i, -1, i + 1, -1);
-  for (let j = -M - 1; j < M; j++) addEdge(0, j, 0, j + 1);
-  for (let i = -3; i < 3; i++) addEdge(i, 1, i + 1, 1);
-  const wr = rng(99);
-  for (let w = 0; w < 9; w++) {
-    let i = Math.floor(wr() * 7) - 3;
-    let j = Math.floor(wr() * 7) - 3;
-    const steps = 3 + Math.floor(wr() * 6);
-    for (let s = 0; s < steps; s++) {
-      const dir = Math.floor(wr() * 4);
-      const ni = i + [1, -1, 0, 0][dir];
-      const nj = j + [0, 0, 1, -1][dir];
-      if (Math.abs(ni) > M || Math.abs(nj) > M) continue;
-      addEdge(i, j, ni, nj);
-      i = ni;
-      j = nj;
+
+  const addAgent = (id: string, x: number, z: number, fw: number, fd: number, mat: THREE.Material) => {
+    const mesh = new THREE.Mesh(towerGeo(fw, 0.5, fd), mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.position.set(x, 0, z);
+    mesh.userData.agent = id;
+    addAO(x, z, fw, fd);
+    city.add(mesh);
+    // Glowing roof: a lit slab inside a glass box.
+    const crown = new THREE.Group();
+    const crownCore = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.66, 0.56, 1.45), toneMapped: false, transparent: true });
+    const core = new THREE.Mesh(new RoundedBoxGeometry(fw * 0.56, 0.24, fd * 0.56, 2, 0.05), crownCore);
+    core.position.y = 0.12;
+    crown.add(core);
+    const glassMat = new THREE.MeshBasicMaterial({
+      color: 0x7b5cff,
+      transparent: true,
+      opacity: 0.16,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const glassGeo = new THREE.BoxGeometry(fw * 0.74, 0.85, fd * 0.74);
+    glassGeo.translate(0, 0.5, 0);
+    crown.add(new THREE.Mesh(glassGeo, glassMat));
+    const edgeMat = new THREE.LineBasicMaterial({ color: new THREE.Color(0.8, 0.72, 1.4), transparent: true, opacity: 0.4, toneMapped: false });
+    crown.add(new THREE.LineSegments(new THREE.EdgesGeometry(glassGeo), edgeMat));
+    const rimInset = new THREE.Mesh(insetGeo, roofInsetMat);
+    rimInset.scale.set(fw - 0.3, 1, fd - 0.3);
+    rimInset.position.y = 0.01;
+    crown.add(rimInset);
+    city.add(crown);
+    // A thin vertical data line up the busiest tower, as in the design.
+    let strip: THREE.Mesh | null = null;
+    if (id === 'support') {
+      strip = new THREE.Mesh(
+        new THREE.BoxGeometry(0.04, 1, 0.04).translate(0, 0.5, 0),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(0.75, 0.7, 1.3), toneMapped: false }),
+      );
+      strip.position.set(x + fw * 0.22, 0, z + fd / 2 + 0.03);
+      city.add(strip);
+    }
+    towers.set(id, { id, mesh, crown, crownCore, glassMat, edgeMat, strip, builtH: 0.5, h: 0.5, w: fw, d: fd, x, z, targetH: 6, glow: 0, targetGlow: 0 });
+    placed.push({ x, z, w: fw, d: fd });
+  };
+
+  // 1. The buildings drawn in the design, where the design has them.
+  for (const b of DESIGN_BUILDINGS) {
+    const mat = sideMats[b.agent ? (b.agent === 'support' ? 1 : Math.floor(r() * 2)) : Math.floor(r() * 3)];
+    if (b.agent) addAgent(b.agent, b.x, b.z, b.s, b.s, mat);
+    else addFiller(b.x, b.z, b.s, b.s, b.h, mat, false);
+  }
+
+  // 2. The rest of the city, outside the first view, for when you pan.
+  const waiting = AGENT_IDS.filter((id) => !towers.has(id));
+  const blocks: [number, number][] = [];
+  for (let i = -N; i <= N; i++) for (let j = -N; j <= N; j++) blocks.push([i, j]);
+  blocks.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
+  for (const [i, j] of blocks) {
+    for (const lot of lotsFor(i, j, r)) {
+      const agent = waiting.length > 0 && r() < 0.5;
+      if (!agent && r() < 0.3) continue; // a plaza
+      const fw = agent ? Math.min(lot.w * 0.8, 3.0) : Math.min(lot.w * (0.55 + r() * 0.3), 3.8);
+      const fd = agent ? Math.min(lot.d * 0.8, 3.0) : Math.min(lot.d * (0.55 + r() * 0.3), 3.8);
+      const tall = r();
+      const h = agent ? 12 : tall < 0.55 ? 0.5 + r() * 1.1 : tall < 0.88 ? 1.6 + r() * 1.6 : 3.2 + r() * 3.2;
+      const x = lot.x + (lot.w - fw) * (r() - 0.5) * 0.5;
+      const z = lot.z + (lot.d - fd) * (r() - 0.5) * 0.5;
+      const mat = sideMats[agent ? Math.floor(r() * 2) : Math.floor(r() * 3)];
+      const stepped = h > 3 && r() < 0.35;
+      if (inDesignView(x, z, h + (stepped ? 1.8 : 0)) || !free(x, z, fw, fd)) continue;
+      if (agent) addAgent(waiting.shift()!, x, z, fw, fd, mat);
+      else addFiller(x, z, fw, fd, h, mat, stepped);
     }
   }
 
-  const lineMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.95, 0.82, 1.75), toneMapped: false });
+  // ---- streets: lit lines, nodes and pulses ---------------------------------
+
+  // Lines traced from the design. Split them where they meet, so pulses can
+  // turn at every junction.
+  const edges: Edge[] = [];
+  const adj = new Map<number, number[]>();
+  {
+    const segs = DESIGN_LINES.map(([ax, az2, bx, bz]) => ({ ax, az: az2, bx, bz }));
+    const pts: [number, number][] = [];
+    for (const g of segs) pts.push([g.ax, g.az], [g.bx, g.bz]);
+    // Crossings of horizontal and vertical lines are junctions too.
+    for (const g of segs)
+      for (const k of segs) {
+        if (g.az === g.bz && k.ax === k.bx) {
+          const [x0, x1] = [Math.min(g.ax, g.bx), Math.max(g.ax, g.bx)];
+          const [z0, z1] = [Math.min(k.az, k.bz), Math.max(k.az, k.bz)];
+          if (k.ax > x0 && k.ax < x1 && g.az > z0 && g.az < z1) pts.push([k.ax, g.az]);
+        }
+      }
+    const keyOf = new Map<string, number>();
+    const node = (x: number, z: number) => {
+      const key = `${Math.round(x * 5)},${Math.round(z * 5)}`;
+      if (!keyOf.has(key)) keyOf.set(key, keyOf.size);
+      return keyOf.get(key)!;
+    };
+    for (const g of segs) {
+      const len = Math.hypot(g.bx - g.ax, g.bz - g.az);
+      const along = (x: number, z: number) => ((x - g.ax) * (g.bx - g.ax) + (z - g.az) * (g.bz - g.az)) / (len * len);
+      const cuts = pts
+        .filter(([x, z]) => {
+          const t = along(x, z);
+          const px = g.ax + (g.bx - g.ax) * t;
+          const pz = g.az + (g.bz - g.az) * t;
+          return t > 0.001 && t < 0.999 && Math.hypot(px - x, pz - z) < 0.25;
+        })
+        .map(([x, z]) => along(x, z));
+      const ts = [0, ...cuts.sort((p, q) => p - q), 1];
+      for (let k = 0; k < ts.length - 1; k++) {
+        if (ts[k + 1] - ts[k] < 0.01) continue;
+        const ax = g.ax + (g.bx - g.ax) * ts[k];
+        const az3 = g.az + (g.bz - g.az) * ts[k];
+        const bx = g.ax + (g.bx - g.ax) * ts[k + 1];
+        const bz = g.az + (g.bz - g.az) * ts[k + 1];
+        const e: Edge = { a: node(ax, az3), b: node(bx, bz), ax, az: az3, bx, bz, len: Math.hypot(bx - ax, bz - az3) };
+        const idx = edges.push(e) - 1;
+        for (const n of [e.a, e.b]) adj.set(n, [...(adj.get(n) ?? []), idx]);
+      }
+    }
+  }
+
+  const lineMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.68, 0.52, 1.45), toneMapped: false });
   const haloMat = new THREE.MeshBasicMaterial({
     color: 0x7a4dff,
     map: glowTexture(),
     transparent: true,
-    opacity: 0.14,
+    opacity: 0.2,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
@@ -596,7 +584,7 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
     nodeSet.set(e.a, [e.ax, e.az]);
     nodeSet.set(e.b, [e.bx, e.bz]);
   }
-  const nodeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.5, 1.45, 1.9), toneMapped: false });
+  const nodeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.15, 1.05, 1.6), toneMapped: false });
   const nodes = new THREE.InstancedMesh(new THREE.BoxGeometry(0.2, 0.05, 0.2), nodeMat, nodeSet.size);
   {
     const m = new THREE.Matrix4();
@@ -606,8 +594,8 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
   scene.add(nodes);
 
   // Pulses: random walks along lit edges.
-  const PULSES = 34;
-  const pulseMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 1.7, 2.6), toneMapped: false });
+  const PULSES = 16;
+  const pulseMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.45, 1.25, 2.2), toneMapped: false });
   const pulses = new THREE.InstancedMesh(new THREE.BoxGeometry(0.7, 0.05, 0.09), pulseMat, PULSES);
   scene.add(pulses);
   const pr = rng(5);
@@ -630,7 +618,7 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
 
   let W = 1;
   let H = 1;
-  let upp = 0.043; // world units per pixel at zoom 1
+  let upp = UPP; // world units per pixel at zoom 1
   // Resolution steps down on slow devices so motion stays smooth.
   let dprCap = 2;
   const resize = () => {
@@ -642,7 +630,7 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
     renderer.setSize(W, H, false);
     composer.setPixelRatio(dpr);
     composer.setSize(W, H);
-    upp = W >= 1100 ? 0.043 : 0.043 * Math.pow(1100 / W, W < 700 ? 0.62 : 0.5);
+    upp = W >= 1100 ? UPP : UPP * Math.pow(1100 / W, W < 700 ? 0.62 : 0.5);
     dirty = true;
   };
 
@@ -908,7 +896,7 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
       dirty = false;
       // Anchor points for the HTML labels.
       for (const t of towers.values()) {
-        v.set(t.x - t.w * 0.08, t.h * 0.86, t.z + t.d / 2);
+        v.set(t.x - t.w * 0.08, Math.max(t.h * 0.55, t.h - 2.4), t.z + t.d / 2);
         v.project(camera);
         const x = (v.x * 0.5 + 0.5) * W;
         const y = (-v.y * 0.5 + 0.5) * H;

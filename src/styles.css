@@ -1458,3 +1458,14 @@ button.cell:not(.on):hover {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* Small phones: labels show the agent and its status icon only, so the three
+   cards don't cover each other. Tap one for the details. */
+@media (max-width: 520px) {
+  .anchor .tag {
+    padding: 6px 10px;
+  }
+  .anchor .tag-sub {
+    display: none;
+  }
+}

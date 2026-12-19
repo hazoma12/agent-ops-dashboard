@@ -82,27 +82,27 @@ export function rng(seed: number) {
 const R = rng(42);
 
 const AGENT_DEFS: [string, string, AgentStatus, number][] = [
-  ['support', 'Support Agent', 'running', 212],
-  ['research', 'Research Agent', 'failed', 150],
-  ['billing', 'Billing Agent', 'approval', 141],
-  ['lead', 'Lead Agent', 'running', 96],
-  ['triage', 'Triage Agent', 'running', 154],
+  ['support', 'Support Agent', 'running', 165],
+  ['research', 'Research Agent', 'failed', 80],
+  ['billing', 'Billing Agent', 'approval', 65],
+  ['lead', 'Lead Agent', 'running', 46],
+  ['triage', 'Triage Agent', 'running', 83],
   ['onboarding', 'Onboarding Agent', 'running', 61],
   ['sales', 'Sales Agent', 'running', 44],
-  ['docs', 'Docs Agent', 'running', 72],
-  ['qa', 'QA Agent', 'running', 58],
-  ['security', 'Security Agent', 'idle', 27],
+  ['docs', 'Docs Agent', 'running', 12],
+  ['qa', 'QA Agent', 'running', 98],
+  ['security', 'Security Agent', 'idle', 51],
   ['ops', 'Ops Agent', 'running', 88],
   ['scheduler', 'Scheduler Agent', 'idle', 33],
   ['translate', 'Translate Agent', 'running', 49],
   ['summarize', 'Summary Agent', 'running', 63],
   ['retention', 'Retention Agent', 'idle', 21],
-  ['pricing', 'Pricing Agent', 'failed', 36],
-  ['compliance', 'Compliance Agent', 'idle', 18],
+  ['pricing', 'Pricing Agent', 'failed', 41],
+  ['compliance', 'Compliance Agent', 'idle', 58],
   ['refunds', 'Refunds Agent', 'running', 52],
   ['search', 'Search Agent', 'running', 70],
-  ['data', 'Data Agent', 'idle', 26],
-  ['routing', 'Routing Agent', 'idle', 31],
+  ['data', 'Data Agent', 'idle', 45],
+  ['routing', 'Routing Agent', 'idle', 68],
   ['insights', 'Insights Agent', 'failed', 22],
   ['outreach', 'Outreach Agent', 'idle', 14],
   ['moderation', 'Moderation Agent', 'idle', 0],
@@ -138,6 +138,9 @@ export const successRate = (s: State) => {
   });
   return n / w;
 };
+
+/** Every agent id, in display order. */
+export const AGENT_IDS = AGENT_DEFS.map((d) => d[0]);
 
 export function initialState(): State {
   const agents: Agent[] = AGENT_DEFS.map(([id, name, status, runsToday]) => ({
