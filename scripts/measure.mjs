@@ -1,0 +1,11 @@
+import chromium from '@sparticuz/chromium';
+import puppeteer from 'puppeteer-core';
+const [url, w = '1440', h = '1043'] = process.argv.slice(2);
+const browser = await puppeteer.launch({ args: [...chromium.args, '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'], executablePath: await chromium.executablePath(), headless: true, defaultViewport: { width: +w, height: +h } });
+const page = await browser.newPage();
+await page.goto(url, { waitUntil: 'load' });
+await new Promise((r) => setTimeout(r, 1500));
+const sels = ['.side', '.strip', '.tile', '.success', '.success .card-head h2', '.success .big', '.success .round', '.agent', '.agent h2','.spark svg', '.agent .pill', '.scrub', '.scrub-labels', '.budget', '.gauge-num', '.gauge-sub', '.gauge-note', '.budget .pill', '.tasks', '.task', '.latency', '.latency h2', '.latency .big', '.lat thead th', '.lat tbody tr', '.spend', '.spend h2', '.spend .big', '.spend-cols li', '.bars', '.chip', '.city-zoom .round', '.city-legend', '.tab.on'];
+const out = await page.evaluate((sels) => sels.map((s) => { const els = [...document.querySelectorAll(s)].slice(0, 2); return s + ' ' + els.map((e) => { const r = e.getBoundingClientRect(); return `[${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)} cy=${Math.round(r.y + r.height / 2)}]`; }).join(' '); }), sels);
+console.log(out.join('\n'));
+await browser.close();
