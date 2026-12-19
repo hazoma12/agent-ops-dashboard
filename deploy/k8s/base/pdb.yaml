@@ -1,0 +1,11 @@
+# maxUnavailable rather than minAvailable, so a one-replica dev setup can
+# still be drained.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: agent-ops-dashboard
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agent-ops-dashboard

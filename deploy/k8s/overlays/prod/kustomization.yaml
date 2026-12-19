@@ -1,0 +1,52 @@
+# Prod: three replicas across nodes, TLS from cert-manager.
+# Set the host and the issuer to yours before applying:
+#   kubectl apply -k deploy/k8s/overlays/prod
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: agent-ops
+resources:
+  - namespace.yaml
+  - ../../base
+labels:
+  - pairs:
+      app.kubernetes.io/instance: agent-ops-dashboard
+    includeSelectors: false
+    includeTemplates: true
+images:
+  - name: ghcr.io/hazoma12/agent-ops-dashboard
+    newTag: "0.1.0"
+patches:
+  - target:
+      kind: Deployment
+      name: agent-ops-dashboard
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: agent-ops-dashboard
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 3
+      - op: replace
+        path: /spec/maxReplicas
+        value: 10
+  - target:
+      kind: Ingress
+      name: agent-ops-dashboard
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value:
+          cert-manager.io/cluster-issuer: letsencrypt
+          nginx.ingress.kubernetes.io/ssl-redirect: "true"
+      - op: replace
+        path: /spec/rules/0/host
+        value: agent-ops.example.com
+      - op: add
+        path: /spec/tls
+        value:
+          - hosts: ["agent-ops.example.com"]
+            secretName: agent-ops-dashboard-tls

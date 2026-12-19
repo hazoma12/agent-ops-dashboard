@@ -1,0 +1,11 @@
+node_modules
+dist
+dist-single
+.git
+.github
+deploy/k8s
+scripts
+*.tsbuildinfo
+*.local
+.DS_Store
+README.md

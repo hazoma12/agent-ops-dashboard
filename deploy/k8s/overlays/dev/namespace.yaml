@@ -1,0 +1,11 @@
+# Pods here must meet the "restricted" Pod Security Standard, which the
+# dashboard does: non-root, no privilege escalation, all capabilities dropped.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: agent-ops-dev
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted

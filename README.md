@@ -29,3 +29,50 @@ To wire real data, replace `initialState()` / `step()` with your API and keep th
 
 Layouts: the design layout from 1200 px up, a two-column layout below that, a single column
 under 900 px. Respects `prefers-reduced-motion`.
+
+## Run on Kubernetes
+
+The app is static, so the image is just the built bundle behind an
+unprivileged nginx: UID 101, port 8080, read-only root filesystem, all
+capabilities dropped. It meets the `restricted` Pod Security Standard.
+
+```
+deploy/
+  nginx/                nginx.conf, site config, security headers
+  k8s/base/             Deployment, Service, Ingress, HPA, PDB, NetworkPolicy, ServiceAccount
+  k8s/overlays/dev/     namespace agent-ops-dev, 1 replica, host agent-ops.dev.local
+  k8s/overlays/prod/    namespace agent-ops, 3 to 10 replicas, TLS via cert-manager
+```
+
+Build and push the image (set the tag in the overlay's `images:` to match):
+
+```bash
+docker build --build-arg VERSION=0.1.0 -t ghcr.io/hazoma12/agent-ops-dashboard:0.1.0 .
+docker push ghcr.io/hazoma12/agent-ops-dashboard:0.1.0
+```
+
+Deploy:
+
+```bash
+kubectl apply -k deploy/k8s/overlays/dev
+kubectl -n agent-ops-dev rollout status deploy/agent-ops-dashboard
+kubectl -n agent-ops-dev port-forward svc/agent-ops-dashboard 8080:80   # then open http://localhost:8080
+```
+
+Before prod, set the host and the cert-manager issuer in
+`deploy/k8s/overlays/prod/kustomization.yaml`. The NetworkPolicy lets in
+traffic only from the `ingress-nginx` namespace and allows no egress; if
+your ingress controller lives elsewhere, change the namespace in
+`deploy/k8s/base/networkpolicy.yaml`. `kubectl port-forward` goes through
+the API server, so it keeps working under the policy.
+
+What each pod gets:
+
+| | |
+|---|---|
+| Probes | readiness and liveness on `GET /healthz`, answered by nginx itself |
+| Resources | 20m CPU and 48Mi memory requested, 48Mi memory limit, no CPU limit |
+| Rollouts | `maxUnavailable: 0`, `maxSurge: 1`, 5s preStop so the endpoint drains first |
+| Spread | across nodes and zones when the cluster has them |
+| Caching | hashed `/assets/` cached for a year, `index.html` revalidated on every load |
+| Headers | CSP, `X-Frame-Options: DENY`, `nosniff`, referrer and permissions policy |

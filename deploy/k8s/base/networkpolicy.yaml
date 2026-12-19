@@ -1,0 +1,22 @@
+# Only the ingress controller may reach the pods, and the pods may reach
+# nothing: the dashboard is static and makes no outbound calls.
+# The controller's namespace is matched by name; change it if yours is not
+# ingress-nginx.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-ops-dashboard
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: agent-ops-dashboard
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress: []
