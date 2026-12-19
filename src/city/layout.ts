@@ -46,35 +46,35 @@ export interface DesignBuilding {
 // [roof x, roof y, roof width] in design pixels, height in world units, agent.
 const RAW: [number, number, number, number, string?][] = [
   [652, 192, 60, 10.7, 'research'],
-  [560, 235, 70, 5.7],
-  [595, 285, 57, 5.3],
+  [560, 235, 70, 5.7, 'onboarding'],
+  [595, 285, 57, 5.3, 'sales'],
   [530, 360, 65, 2.5],
   [570, 385, 50, 2.0],
-  [712, 237, 55, 4],
-  [832, 145, 55, 3.3],
+  [712, 237, 55, 4, 'ops'],
+  [832, 145, 55, 3.3, 'translate'],
   [875, 122, 45, 2.5],
   [900, 223, 50, 6.8, 'security'],
   [950, 170, 58, 11, 'triage'],
-  [850, 358, 50, 4],
+  [850, 358, 50, 4, 'summarize'],
   [747, 417, 65, 6.1, 'lead'],
   [682, 495, 60, 2],
-  [790, 530, 70, 3.2],
-  [862, 497, 72, 3.2],
+  [790, 530, 70, 3.2, 'refunds'],
+  [862, 497, 72, 3.2, 'search'],
   [975, 312, 75, 6, 'data'],
   [1102, 378, 92, 7.7, 'compliance'],
   [1070, 77, 98, 22, 'support'],
   [1151, 213, 68, 9, 'routing'],
   [1195, 305, 70, 8.6, 'billing'],
-  [1285, 247, 90, 2.7],
+  [1285, 247, 90, 2.7, 'moderation'],
   [1396, 230, 63, 13, 'qa'],
-  [1243, 125, 52, 3.3],
+  [1243, 125, 52, 3.3, 'scheduler'],
   [1387, 500, 62, 5.4, 'pricing'],
-  [1298, 600, 78, 3.3],
+  [1298, 600, 78, 3.3, 'retention'],
   [1354, 642, 38, 1.6, 'docs'],
-  [1120, 651, 60, 4.5],
+  [1120, 651, 60, 4.5, 'insights'],
   [1235, 672, 100, 3],
   [1440, 600, 50, 4],
-  [962, 60, 45, 4],
+  [962, 60, 45, 4, 'outreach'],
   [1310, 90, 50, 2],
   [1400, 130, 60, 3],
   [940, 40, 50, 3],
@@ -85,10 +85,12 @@ export const DESIGN_BUILDINGS: DesignBuilding[] = RAW.map(([sx, sy, w, h, agent]
   return { x, z, s: (w * UPP) / Math.SQRT2, h, agent };
 });
 
-/** Agents' runs today, so tower heights (runs / 7.5) match the design. */
-export const DESIGN_RUNS: Record<string, number> = Object.fromEntries(
-  DESIGN_BUILDINGS.filter((b) => b.agent).map((b) => [b.agent!, Math.round(b.h * 7.5)]),
-);
+/**
+ * Runs today per unit of tower height. Every agent has a tower in the design
+ * view, and the sample runs (model.ts) are these heights times this number,
+ * so the towers add up to the day's 1,284 runs.
+ */
+export const RUNS_PER_UNIT = 8.3;
 
 /** Lit street lines traced from the design, in world units: x1, z1, x2, z2. */
 export const DESIGN_LINES: [number, number, number, number][] = [

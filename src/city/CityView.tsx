@@ -12,6 +12,8 @@ interface Props {
   dispatch: (a: Action) => void;
   /** Desktop layout: the city sits behind the side panel. */
   wide: boolean;
+  /** Status the side panel asked to highlight. */
+  focus: Agent['status'] | null;
 }
 
 /** Agents that always carry a label, with where the card sits from the dot. */
@@ -34,7 +36,7 @@ function labelFor(a: Agent) {
   }
 }
 
-export function CityView({ agents, live, selected, onSelect, dispatch, wide }: Props) {
+export function CityView({ agents, live, selected, onSelect, dispatch, wide, focus }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const cityRef = useRef<CityHandle | null>(null);
   const labelRefs = useRef(new Map<string, HTMLDivElement>());
@@ -103,6 +105,7 @@ export function CityView({ agents, live, selected, onSelect, dispatch, wide }: P
     cityRef.current?.setAgents(agents.map((a) => ({ id: a.id, status: a.status, runsToday: a.runsToday })));
   }, [agents]);
   useEffect(() => cityRef.current?.setLive(live), [live]);
+  useEffect(() => cityRef.current?.setFocus(focus), [focus]);
   useEffect(() => {
     cityRef.current?.setSelected(selected);
     if (selected) cityRef.current?.focus(selected);
@@ -326,6 +329,7 @@ export function CityView({ agents, live, selected, onSelect, dispatch, wide }: P
       <div className="city-legend">
         <span>Tower height = runs today</span>
         <span>Light lines = live data flow</span>
+        <span>Lit roof = running, red = failed</span>
       </div>
     </section>
   );

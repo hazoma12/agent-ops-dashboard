@@ -9,7 +9,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { AGENT_IDS, rng, type AgentStatus } from '../data/model';
-import { AZ_DEG, BASE_TARGET as BT, DESIGN_BUILDINGS, DESIGN_LINES, EL_DEG, UPP, inDesignView } from './layout';
+import { AZ_DEG, BASE_TARGET as BT, DESIGN_BUILDINGS, DESIGN_LINES, EL_DEG, RUNS_PER_UNIT, UPP, inDesignView } from './layout';
 
 export interface AgentVis {
   id: string;
@@ -39,6 +39,8 @@ export interface CityHandle {
   setAgents(a: AgentVis[]): void;
   setLive(on: boolean): void;
   setSelected(id: string | null): void;
+  /** Light up only the towers with this status (null: all). */
+  setFocus(status: AgentStatus | null): void;
   zoomBy(f: number): void;
   reset(): void;
   focus(id: string): void;
@@ -655,11 +657,12 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
   // ---- state from React -------------------------------------------------------------
 
   let selected: string | null = null;
+  let focus: AgentStatus | null = null;
   let hovered: string | null = null;
   let live = true;
   const statusOf = new Map<string, AgentStatus>();
   // Tower height is proportional to runs today, as the legend says.
-  const heightFor = (runs: number) => Math.max(1.6, Math.min(runs, 260) / 7.5);
+  const heightFor = (runs: number) => Math.max(1.6, Math.min(runs, 260) / RUNS_PER_UNIT);
 
   const setAgents = (list: AgentVis[]) => {
     for (const a of list) {
@@ -836,11 +839,17 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
       t.crown.position.set(t.x, t.h, t.z);
       const st = statusOf.get(t.id);
       const pulse = st === 'approval' || st === 'failed' ? 0.75 + 0.25 * Math.sin(now / 380) : 1;
-      const sel = selected === t.id || hovered === t.id ? 1.35 : 1;
-      t.crownCore.opacity = t.glow;
-      t.crownCore.color.setRGB(0.66 * pulse * sel, 0.56 * pulse * sel, 1.45 * pulse * sel);
-      t.glassMat.opacity = 0.16 * t.glow * sel;
-      t.edgeMat.opacity = 0.4 * t.glow;
+      // Roof colour is the status: violet running, red failed, lime waiting on approval.
+      const [cr, cg, cb] = st === 'failed' ? [1.5, 0.22, 0.26] : st === 'approval' ? [0.95, 1.2, 0.22] : [0.66, 0.56, 1.45];
+      const off = focus !== null && st !== focus;
+      const sel = (selected === t.id || hovered === t.id ? 1.35 : 1) * (focus !== null && !off ? 1.3 : 1);
+      const dim = off ? 0.1 : 1;
+      t.crownCore.opacity = t.glow * dim;
+      t.crownCore.color.setRGB(cr * pulse * sel, cg * pulse * sel, cb * pulse * sel);
+      t.glassMat.color.setRGB(cr * 0.45, cg * 0.45, cb * 0.45);
+      t.glassMat.opacity = 0.16 * t.glow * sel * dim;
+      t.edgeMat.color.setRGB(cr * 0.8, cg * 0.8, cb * 0.8);
+      t.edgeMat.opacity = 0.4 * t.glow * dim;
       if (t.strip) {
         t.strip.scale.y = t.h * 0.86;
         t.strip.visible = t.glow > 0.2;
@@ -933,6 +942,10 @@ export function createCity(canvas: HTMLCanvasElement, opts: CityOptions): CityHa
     setAgents,
     setLive(on) {
       live = on;
+      dirty = true;
+    },
+    setFocus(st) {
+      focus = st;
       dirty = true;
     },
     setSelected(id) {

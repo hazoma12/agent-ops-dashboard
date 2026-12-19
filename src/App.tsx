@@ -19,6 +19,7 @@ function useMedia(q: string) {
 export default function App() {
   const [s, dispatch] = useLive();
   const [selected, setSelected] = useState<string | null>(null);
+  const [focus, setFocus] = useState<'running' | 'failed' | 'idle' | 'approval' | null>(null);
   const [tab, setTab] = useState('Overview');
   const [toast, setToast] = useState<string | null>(null);
   const wide = useMedia('(min-width: 1200px)');
@@ -44,10 +45,10 @@ export default function App() {
         onPick={(id) => setSelected(id)}
         onDismiss={(id) => dispatch({ type: 'dismiss', id })}
       />
-      <CityView agents={s.agents} live={s.live} selected={selected} onSelect={setSelected} dispatch={dispatch} wide={wide} />
+      <CityView agents={s.agents} live={s.live} selected={selected} onSelect={setSelected} dispatch={dispatch} wide={wide} focus={focus} />
       <aside className="side" aria-label="Summary">
         <div className="ov">
-          <Overview s={s} />
+          <Overview s={s} focus={focus} onFocus={setFocus} />
         </div>
         <SuccessRate s={s} />
         <div className="pair">

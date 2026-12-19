@@ -16,7 +16,15 @@ const Corner = ({ label }: { label: string }) => (
 
 type Seg = 'agents' | 'runs' | 'tools' | 'models';
 
-export function Overview({ s }: { s: State }) {
+export function Overview({
+  s,
+  focus,
+  onFocus,
+}: {
+  s: State;
+  focus: Agent['status'] | null;
+  onFocus: (f: Agent['status'] | null) => void;
+}) {
   const [seg, setSeg] = useState<Seg>('agents');
   const running = s.agents.filter((a) => a.status === 'running').length;
   const failed = s.agents.filter((a) => a.status === 'failed').length;
@@ -34,11 +42,15 @@ export function Overview({ s }: { s: State }) {
     ['models', s.models, 'Models'],
   ];
   const [okLabel, ok, badLabel, bad] = tiles[seg];
+  const pick = (k: Seg) => {
+    setSeg(k);
+    if (k !== 'agents') onFocus(null);
+  };
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
     const i = items.findIndex((x) => x[0] === seg);
     const n = items[(i + (e.key === 'ArrowRight' ? 1 : items.length - 1)) % items.length][0];
-    setSeg(n);
+    pick(n);
     (e.currentTarget.querySelector(`[data-seg="${n}"]`) as HTMLElement | null)?.focus();
   };
   return (
@@ -53,27 +65,46 @@ export function Overview({ s }: { s: State }) {
             aria-selected={seg === k}
             tabIndex={seg === k ? 0 : -1}
             className={seg === k ? 'on' : ''}
-            onClick={() => setSeg(k)}
+            onClick={() => pick(k)}
           >
             <b>{fmt.format(n)}</b> {l}
           </button>
         ))}
       </div>
       <div className="tiles" aria-live="polite">
-        <div className="tile">
-          <span className="ico ok">
-            <Check size={12} strokeWidth={3} />
-          </span>
-          <span className="tile-label">{okLabel}</span>
-          <span className="tile-num">{fmt.format(ok)}</span>
-        </div>
-        <div className="tile">
-          <span className="ico bad">
-            <TriangleAlert size={10} strokeWidth={2.6} />
-          </span>
-          <span className="tile-label">{badLabel}</span>
-          <span className="tile-num">{fmt.format(bad)}</span>
-        </div>
+        {(
+          [
+            ['running', okLabel, ok, 'ok'],
+            ['failed', badLabel, bad, 'bad'],
+          ] as const
+        ).map(([st, label, n, tone]) => {
+          const body = (
+            <>
+              <span className={`ico ${tone}`}>
+                {tone === 'ok' ? <Check size={12} strokeWidth={3} /> : <TriangleAlert size={10} strokeWidth={2.6} />}
+              </span>
+              <span className="tile-label">{label}</span>
+              <span className="tile-num">{fmt.format(n)}</span>
+            </>
+          );
+          // In the Agents view each tile lights up its towers in the city.
+          return seg === 'agents' ? (
+            <button
+              key={st}
+              type="button"
+              className={`tile${focus === st ? ' on' : ''}`}
+              aria-pressed={focus === st}
+              title={`Show the ${n} ${label.toLowerCase()} agents in the city`}
+              onClick={() => onFocus(focus === st ? null : st)}
+            >
+              {body}
+            </button>
+          ) : (
+            <div key={st} className="tile">
+              {body}
+            </div>
+          );
+        })}
       </div>
     </>
   );
