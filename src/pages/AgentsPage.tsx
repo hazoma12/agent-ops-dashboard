@@ -4,10 +4,12 @@ import type { AgentStatus, State } from '../data/model';
 import type { Action } from '../data/useLive';
 import { metaFor } from '../data/details';
 import { AgentCard } from '../components/Panels';
-import { StageHero, type StageLabel } from '../three/Stage3D';
+import { Backdrop, type StageLabel } from '../three/Stage3D';
 import type { StageData } from '../three/stage';
 import { FLEET_SIZE, FLEET_W, STATUS_LABEL, STATUS_TEXT, STATUS_TONE, fleetXZ } from './scenes';
-import { SideHead, Status, Strip, Tiles } from './ui';
+import { Status, Strip, Tiles } from './ui';
+import { Below, BottomRow, Bars, ChartCard, Frame, ListCard, Ov, PillBtn, Side, StatCard } from './kit';
+import { MODELS } from '../data/details';
 
 type F = 'all' | AgentStatus;
 
@@ -52,42 +54,127 @@ export function AgentsPage({ s, dispatch, onShow }: { s: State; dispatch: (a: Ac
       selected: a.id === agent.id,
       onClick: () => setSel(a.id),
     }));
+  const ranked = [...s.agents].sort((x, y) => y.runsToday - x.runsToday);
+  const owners = [...new Set(s.agents.map((a) => metaFor(a.id).owner))]
+    .map((o) => [o, s.agents.filter((a) => metaFor(a.id).owner === o)] as const)
+    .sort((x, y) => y[1].length - x[1].length);
+  const attention = s.agents.filter((a) => a.status === 'failed' || a.status === 'approval');
+  const act = (id: string, st: AgentStatus) =>
+    st === 'failed' ? dispatch({ type: 'retry', id }) : st === 'approval' ? dispatch({ type: 'approval', id, approve: true }) : dispatch({ type: 'agentRun', id, on: st === 'idle' });
+  const ACT = { failed: 'Retry', approval: 'Approve', running: 'Pause', idle: 'Start' } as const;
+  const TONE = { running: 'violet', failed: 'red', approval: 'lime', idle: 'dim' } as const;
   return (
     <>
-      <StageHero
-        label="Agent fleet in 3D"
-        chip="Agent fleet"
-        data={data}
-        labels={labels}
-        onSelect={setSel}
-        tip={(id) => {
-          const a = s.agents.find((x) => x.id === id);
-          return a ? { title: a.name, sub: `${a.runsToday} runs today · ${STATUS_TEXT[a.status].toLowerCase()}`, dot: a.status } : null;
-        }}
-        legend={['One tower per agent', 'Height = runs today', 'Lit roof = status, rings = needs you']}
-      >
-        <SideHead title="Agents" sub={`${s.agents.length} agents. Tap a tower to open its card.`} />
-        <Strip
-          label="Agent status"
-          value={f}
-          onChange={setF}
-          items={[
-            ['all', 'All', s.agents.length],
-            ['running', 'Running', n('running')],
-            ['failed', 'Failed', n('failed')],
-            ['idle', 'Idle', n('idle')],
-          ]}
+      <Frame>
+        <Backdrop
+          label="Agent fleet in 3D"
+          chip="Agent fleet"
+          data={data}
+          labels={labels}
+          onSelect={setSel}
+          tip={(id) => {
+            const a = s.agents.find((x) => x.id === id);
+            return a ? { title: a.name, sub: `${a.runsToday} runs today · ${STATUS_TEXT[a.status].toLowerCase()}`, dot: a.status } : null;
+          }}
+          legend={['One tower per agent', 'Height = runs today', 'Lit roof = status, rings = needs you']}
         />
-        <Tiles
-          items={[
-            { label: 'Running', value: String(n('running')), tone: 'ok', pressed: f === 'running', onClick: () => toggle('running'), title: 'Show only running agents' },
-            { label: 'Failed', value: String(n('failed')), tone: 'bad', pressed: f === 'failed', onClick: () => toggle('failed'), title: 'Show only failed agents' },
-            { label: 'Needs approval', value: String(n('approval')), tone: 'warn', pressed: f === 'approval', onClick: () => toggle('approval'), title: 'Show agents waiting on approval' },
-            { label: 'Runs today', value: s.runs.toLocaleString('en-US'), tone: 'info' },
-          ]}
-        />
-        <AgentCard agent={agent} key={agent.id} />
-      </StageHero>
+        <Side label="Agents summary">
+          <Ov title="Agents">
+            <Strip
+              label="Agent status"
+              value={f}
+              onChange={setF}
+              items={[
+                ['all', 'All', s.agents.length],
+                ['running', 'Running', n('running')],
+                ['failed', 'Failed', n('failed')],
+                ['idle', 'Idle', n('idle')],
+              ]}
+            />
+            <Tiles
+              items={[
+                { label: 'Running', value: String(n('running')), tone: 'ok', pressed: f === 'running', onClick: () => toggle('running'), title: 'Light only the running agents' },
+                { label: 'Failed', value: String(n('failed')), tone: 'bad', pressed: f === 'failed', onClick: () => toggle('failed'), title: 'Light only the failed agents' },
+              ]}
+            />
+          </Ov>
+          <ChartCard title="Runs today by agent" big={s.runs.toLocaleString('en-US')} unit="runs">
+            <Bars
+              height={112}
+              onPick={(i) => setSel(ranked[i].id)}
+              bars={ranked.map((a) => ({
+                v: a.runsToday,
+                tone: f !== 'all' && a.status !== f ? 'dim' : TONE[a.status],
+                on: a.id === agent.id,
+                label: a.name,
+                title: `${a.name}: ${a.runsToday} runs, ${a.status === 'approval' ? 'needs approval' : a.status}`,
+              }))}
+              axis={['most runs', 'fewest']}
+            />
+          </ChartCard>
+          <div className="pair">
+            <AgentCard agent={agent} key={agent.id} />
+            <article className="card agent mini-agent">
+              <header className="card-head">
+                <h2>{STATUS_TEXT[agent.status]}</h2>
+              </header>
+              <p className="mini-num">
+                {agent.runsToday}
+                <small>runs today</small>
+              </p>
+              <dl className="mini-dl">
+                <div>
+                  <dt>Model</dt>
+                  <dd>{metaFor(agent.id).model}</dd>
+                </div>
+                <div>
+                  <dt>Latency</dt>
+                  <dd>{agent.latency.toFixed(1)}s</dd>
+                </div>
+              </dl>
+              <div className="mini-foot">
+                <PillBtn yes={agent.status === 'failed' || agent.status === 'approval'} onClick={() => act(agent.id, agent.status)}>
+                  {ACT[agent.status]}
+                </PillBtn>
+                <PillBtn onClick={() => onShow(agent.id)}>In city</PillBtn>
+              </div>
+            </article>
+          </div>
+          <ListCard
+            title="Needs attention"
+            empty="Every agent is healthy."
+            rows={attention.slice(0, 3).map((a) => ({
+              id: a.id,
+              title: a.name,
+              time: a.status === 'approval' ? 'paused' : 'failed',
+              state: a.status === 'approval' ? 'approval' : 'failed',
+              on: a.id === agent.id,
+              onClick: () => setSel(a.id),
+              pill: (
+                <PillBtn yes onClick={() => act(a.id, a.status)}>
+                  {ACT[a.status]}
+                </PillBtn>
+              ),
+            }))}
+          />
+        </Side>
+        <BottomRow>
+          <StatCard
+            title="Agents by team"
+            big={String(owners.length)}
+            unit="teams"
+            cells={owners.slice(0, 5).map(([o, xs]) => ({ label: o, value: String(xs.length), tone: xs.some((x) => x.status === 'failed') ? 'hot' : undefined, title: xs.map((x) => x.name).join(', ') }))}
+            bars={ranked.map((a) => a.runsToday)}
+          />
+          <StatCard
+            title="Models in use"
+            big={String(MODELS.length)}
+            unit="models"
+            cells={MODELS.map((m) => ({ label: m, value: String(s.agents.filter((a) => metaFor(a.id).model === m).length), tone: metaFor(agent.id).model === m ? 'on' : undefined }))}
+          />
+        </BottomRow>
+      </Frame>
+      <Below title="All agents">
       <h2 className="section-title">
         {f === 'all' ? 'All agents' : STATUS_TEXT[f]} <em>{list.length}</em>
       </h2>
@@ -157,6 +244,7 @@ export function AgentsPage({ s, dispatch, onShow }: { s: State; dispatch: (a: Ac
           );
         })}
       </div>
+      </Below>
     </>
   );
 }

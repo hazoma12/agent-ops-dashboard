@@ -3,60 +3,16 @@ import { Search } from 'lucide-react';
 import { successRate, type State } from '../data/model';
 import { ago, recentRuns, type Run, type RunStatus } from '../data/details';
 import { Latency } from '../components/Bottom';
-import { SuccessRate } from '../components/Panels';
-import { StageHero, type AxisLabel } from '../three/Stage3D';
+import { Backdrop, type AxisLabel } from '../three/Stage3D';
 import type { Item, StageData, Tone } from '../three/stage';
-import { SideHead, Status, Strip, Tiles, usd } from './ui';
+import { Status, Strip, Tiles, usd } from './ui';
+import { Below, BottomRow, Bars, ChartCard, Frame, ListCard, MiniCard, Ov, PillTag, Side, StatCard } from './kit';
 
 const COLS = 12; // 15-minute buckets over the last 3 hours
 const ROWS = 8; // the busiest agents
 const PITCH = 1.55;
 const RUN_TONE: Record<RunStatus, Tone> = { success: 'violet', running: 'white', failed: 'red', approval: 'lime' };
 const bucketOf = (r: Run) => Math.max(0, Math.min(COLS - 1, COLS - 1 - Math.floor(r.ago / 15)));
-
-/** Runs per 15 minutes, split by outcome, as small stacked bars. */
-function Buckets({ runs, f }: { runs: Run[]; f: F }) {
-  const cols = Array.from({ length: COLS }, () => ({ success: 0, running: 0, failed: 0, approval: 0 }));
-  for (const r of runs) cols[bucketOf(r)][r.status]++;
-  const max = Math.max(...cols.map((c) => c.success + c.running + c.failed + c.approval), 1);
-  const W = 400;
-  const H = 120;
-  const bw = W / COLS - 8;
-  const order: RunStatus[] = ['success', 'running', 'approval', 'failed'];
-  return (
-    <article className="card side-fill buckets">
-      <header className="card-head">
-        <h2>Runs every 15 min</h2>
-        <span className="muted small">last 3 hours</span>
-      </header>
-      <svg viewBox={`0 0 ${W} ${H + 18}`} role="img" aria-label="Runs per 15 minutes over the last 3 hours, split by outcome">
-        {cols.map((c, i) => {
-          let y = H;
-          return (
-            <g key={i}>
-              {order.map((st) => {
-                const h = (c[st] / max) * (H - 6);
-                y -= h;
-                return h > 0 ? <rect key={st} x={i * (W / COLS) + 4} y={y} width={bw} height={Math.max(0, h - 1.5)} rx={3} className={`b-${st}${f !== 'all' && f !== st ? ' dim' : ''}`} /> : null;
-              })}
-            </g>
-          );
-        })}
-        {['3h ago', '2h', '1h', 'now'].map((t, k) => (
-          <text key={t} x={k === 3 ? W - 2 : (k * W) / 3 + 4} y={H + 15} className="xl" textAnchor={k === 3 ? 'end' : 'start'}>
-            {t}
-          </text>
-        ))}
-      </svg>
-      <p className="legend-row">
-        <span className="lg b-success">Done</span>
-        <span className="lg b-running">Running</span>
-        <span className="lg b-approval">Approval</span>
-        <span className="lg b-failed">Failed</span>
-      </p>
-    </article>
-  );
-}
 
 type F = 'all' | RunStatus;
 
@@ -131,55 +87,105 @@ export function RunsPage({ s, onOpen }: { s: State; onOpen: (runId: string) => v
     { id: 'col-8', text: '1h ago' },
     { id: 'col-11', text: 'now', tone: 'lime' as const },
   ];
+  // Side and bottom cards: the same 3-hour window, cut different ways.
+  const buckets = Array.from({ length: COLS }, (_, c) => runs.filter((r) => bucketOf(r) === c));
+  const shownIn = (r: Run) => (f === 'all' || r.status === f) && (agent === 'all' || r.agent === agent);
+  const durs = buckets.map((b) => (b.length ? b.reduce((n, r) => n + r.seconds, 0) / b.length : avg));
+  const tok = buckets.map((b) => b.reduce((n, r) => n + r.tokens, 0));
+  const tokTotal = tok.reduce((a, b) => a + b, 0);
+  const triggers = (['chat', 'email', 'webhook', 'schedule'] as const).map((t) => [t, runs.filter((r) => r.trigger === t).length] as const);
+  const latest = runs.filter(shownIn).slice(0, 3);
+  const STATE = { success: 'done', running: 'running', failed: 'failed', approval: 'approval' } as const;
+  const PILL = { success: 'Done', running: 'Running', failed: 'Failed', approval: 'Needs approval' } as const;
   return (
     <>
-      <StageHero
-        label="Runs in 3D"
-        chip="Run skyline"
-        data={data}
-        axes={axes}
-        onSelect={(id) => {
-          const [a, c] = id.split('|');
-          const r = runs.find((x) => x.agent === a && bucketOf(x) === +c);
-          if (r) onOpen(r.id);
-        }}
-        tip={(id) => {
-          const [a, c] = id.split('|');
-          const cell = runs.filter((r) => r.agent === a && bucketOf(r) === +c);
-          const from = (COLS - 1 - +c) * 15;
-          const when = from === 0 ? 'last 15 min' : `${from + 15} to ${from} min ago`;
-          if (!cell.length) return { title: name(a), sub: `No runs · ${when}` };
-          const bad = cell.filter((r) => r.status === 'failed').length;
-          return { title: name(a), sub: `${cell.length} run${cell.length > 1 ? 's' : ''}${bad ? `, ${bad} failed` : ''} · ${when}`, dot: bad ? 'failed' : 'running' };
-        }}
-        legend={['Rows = busiest agents, columns = 15 min', 'Height = runs started', 'Roof = worst outcome. Tap to open']}
-      >
-        <SideHead title="Runs" sub="Every agent run in the last 3 hours. Open one to see its trace." />
-        <Strip
-          label="Run status"
-          value={f}
-          onChange={pick}
-          items={[
-            ['all', 'All', runs.length],
-            ['running', 'Live', count('running')],
-            ['failed', 'Failed', count('failed')],
-            ['success', 'Done', count('success')],
-          ]}
+      <Frame>
+        <Backdrop
+          label="Runs in 3D"
+          chip="Run skyline"
+          data={data}
+          axes={axes}
+          onSelect={(id) => {
+            const [a, c] = id.split('|');
+            const r = runs.find((x) => x.agent === a && bucketOf(x) === +c);
+            if (r) onOpen(r.id);
+          }}
+          tip={(id) => {
+            const [a, c] = id.split('|');
+            const cell = runs.filter((r) => r.agent === a && bucketOf(r) === +c);
+            const from = (COLS - 1 - +c) * 15;
+            const when = from === 0 ? 'last 15 min' : `${from + 15} to ${from} min ago`;
+            if (!cell.length) return { title: name(a), sub: `No runs · ${when}` };
+            const bad = cell.filter((r) => r.status === 'failed').length;
+            return { title: name(a), sub: `${cell.length} run${cell.length > 1 ? 's' : ''}${bad ? `, ${bad} failed` : ''} · ${when}`, dot: bad ? 'failed' : 'running' };
+          }}
+          legend={['Rows = busiest agents, columns = 15 min', 'Height = runs started', 'Roof = worst outcome. Tap to open']}
         />
-        <Tiles
-          items={[
-            { label: 'Success rate', value: `${successRate(s).toFixed(1)}%`, tone: 'ok' },
-            { label: 'Failed, 3h', value: String(count('failed')), tone: 'bad', pressed: f === 'failed', onClick: () => pick(f === 'failed' ? 'all' : 'failed'), title: 'Show only failed runs' },
-            { label: 'Needs approval', value: String(count('approval')), tone: 'warn', pressed: f === 'approval', onClick: () => pick(f === 'approval' ? 'all' : 'approval'), title: 'Show runs waiting on approval' },
-            { label: 'Avg duration', value: `${avg.toFixed(1)}s`, tone: 'info' },
-          ]}
-        />
-        <Buckets runs={runs} f={f} />
-      </StageHero>
-      <div className="page-pair">
-        <SuccessRate s={s} />
-        <Latency s={s} />
-      </div>
+        <Side label="Runs summary">
+          <Ov title="Runs">
+            <Strip
+              label="Run status"
+              value={f}
+              onChange={pick}
+              items={[
+                ['all', 'All', runs.length],
+                ['running', 'Live', count('running')],
+                ['failed', 'Failed', count('failed')],
+                ['success', 'Done', count('success')],
+              ]}
+            />
+            <Tiles
+              items={[
+                { label: 'Success rate', value: `${successRate(s).toFixed(1)}`, tone: 'ok' },
+                { label: 'Failed, 3h', value: String(count('failed')), tone: 'bad', pressed: f === 'failed', onClick: () => pick(f === 'failed' ? 'all' : 'failed'), title: 'Show only failed runs' },
+              ]}
+            />
+          </Ov>
+          <ChartCard title="Runs every 15 min" big={String(runs.length)} unit="runs, last 3 hours">
+            <Bars
+              height={112}
+              axis={['3h ago', '2h', '1h', 'now']}
+              bars={buckets.map((b, i) => {
+                const m = b.filter((r) => f === 'all' || r.status === f);
+                return {
+                  v: m.filter((r) => r.status !== 'failed').length,
+                  bad: m.filter((r) => r.status === 'failed').length,
+                  tone: i === COLS - 1 ? 'lime' : 'violet',
+                  label: `${(COLS - 1 - i) * 15} min ago`,
+                  title: `${m.length} runs, ${m.filter((r) => r.status === 'failed').length} failed`,
+                };
+              })}
+            />
+          </ChartCard>
+          <div className="pair">
+            <MiniCard title="Avg duration" value={avg.toFixed(1)} unit="sec" sub="per run, every 15 min" spark={durs} foot={<PillTag>{Math.max(...runs.map((r) => r.seconds)).toFixed(1)}s slowest</PillTag>} />
+            <MiniCard title="Tokens" value={(tokTotal / 1000).toFixed(0)} unit="k" sub="used in the last 3 hours" spark={tok} foot={<PillTag>{usd(runs.reduce((n, r) => n + r.cost, 0), 0)} spent</PillTag>} />
+          </div>
+          <ListCard
+            title="Latest runs"
+            empty="No runs match this filter."
+            rows={latest.map((r) => ({
+              id: r.id,
+              title: `${r.id} · ${name(r.agent)}`,
+              time: r.status === 'approval' ? 'paused' : `${r.seconds.toFixed(1)}s`,
+              state: STATE[r.status],
+              onClick: () => onOpen(r.id),
+              pill: <PillTag>{PILL[r.status]}</PillTag>,
+            }))}
+          />
+        </Side>
+        <BottomRow>
+          <Latency s={s} />
+          <StatCard
+            title="Runs by trigger"
+            big={String(runs.length)}
+            unit="in 3 hours"
+            cells={triggers.map(([t, n]) => ({ label: t, value: String(n) }))}
+            bars={buckets.map((b) => b.length)}
+          />
+        </BottomRow>
+      </Frame>
+      <Below title="All runs">
       <section className="card list-card">
         <div className="toolbar">
           <h2 className="list-title">
@@ -248,6 +254,7 @@ export function RunsPage({ s, onOpen }: { s: State; onOpen: (runId: string) => v
           </button>
         )}
       </section>
+      </Below>
     </>
   );
 }

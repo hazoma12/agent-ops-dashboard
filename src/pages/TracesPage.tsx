@@ -2,9 +2,10 @@ import { useMemo, useState } from 'react';
 import { TriangleAlert } from 'lucide-react';
 import type { State } from '../data/model';
 import { ago, metaFor, recentRuns, traceFor, type RunStatus, type Span } from '../data/details';
-import { StageHero, type AxisLabel, type StageLabel } from '../three/Stage3D';
+import { Backdrop, type AxisLabel, type StageLabel } from '../three/Stage3D';
 import type { StageData, Tone } from '../three/stage';
-import { SideHead, Status, Strip, Tiles, usd } from './ui';
+import { Status, Strip, Tiles, usd } from './ui';
+import { Below, BottomRow, Bars, ChartCard, Frame, ListCard, MiniCard, Ov, PillTag, Side, StatCard } from './kit';
 
 const KIND_TEXT = { llm: 'Model', tool: 'Tool', retrieval: 'Search', guard: 'Guard' } as const;
 const KIND_TONE: Record<Span['kind'], Tone> = { llm: 'violet', tool: 'blue', retrieval: 'teal', guard: 'gray' };
@@ -71,63 +72,119 @@ export function TracesPage({ s, runId, onPick }: { s: State; runId: string | nul
       dx: -60,
       dy: -62,
     }));
+  const STATE = { success: 'done', running: 'running', failed: 'failed', approval: 'approval' } as const;
+  const PILL = { success: 'Done', running: 'Running', failed: 'Failed', approval: 'Waiting' } as const;
+  const kinds = (['llm', 'tool', 'retrieval', 'guard'] as const).map((k) => [k, spans.filter((x) => x.kind === k)] as const);
+  const plan = spans[1]?.tokens ?? 0;
+  const answer = spans[4]?.tokens ?? 0;
   return (
     <>
-      <StageHero
-        label={`Trace for ${run.id} in 3D`}
-        chip={`Trace ${run.id}`}
-        data={data}
-        axes={axes}
-        labels={labels}
-        tip={(id) => {
-          const x = spans[+id.split('|')[1]];
-          if (!x) return null;
-          return {
-            title: x.name,
-            sub: `${KIND_TEXT[x.kind]} · ${x.dur ? x.dur.toFixed(2) + 's' : 'waiting'}${x.tokens ? ` · ${x.tokens.toLocaleString('en-US')} tokens` : ''}`,
-            dot: x.error ? 'failed' : x.dur === 0 ? 'approval' : 'running',
-          };
-        }}
-        legend={['One bar per step, along time', 'Height = tokens the step used', 'Violet model, blue tool, teal search']}
-      >
-        <SideHead title="Traces" sub="Step by step: what a run asked the model, which tools it called and how long each took." />
-        <Strip
-          label="Run status"
-          value={f}
-          onChange={setF}
-          items={[
-            ['all', 'All', runs.length],
-            ['failed', 'Failed', n('failed')],
-            ['approval', 'Waiting', n('approval')],
-            ['success', 'Done', n('success')],
-          ]}
+      <Frame>
+        <Backdrop
+          label={`Trace for ${run.id} in 3D`}
+          chip={`Trace ${run.id}`}
+          data={data}
+          axes={axes}
+          labels={labels}
+          tip={(id) => {
+            const x = spans[+id.split('|')[1]];
+            if (!x) return null;
+            return {
+              title: x.name,
+              sub: `${KIND_TEXT[x.kind]} · ${x.dur ? x.dur.toFixed(2) + 's' : 'waiting'}${x.tokens ? ` · ${x.tokens.toLocaleString('en-US')} tokens` : ''}`,
+              dot: x.error ? 'failed' : x.dur === 0 ? 'approval' : 'running',
+            };
+          }}
+          legend={['One bar per step, along time', 'Height = tokens the step used', 'Violet model, blue tool, teal search']}
         />
-        <Tiles
-          items={[
-            { label: 'Duration', value: `${run.seconds.toFixed(1)}s`, tone: 'info' },
-            { label: 'Steps', value: String(spans.length), tone: failed ? 'bad' : 'ok' },
-            { label: 'Tokens', value: run.tokens.toLocaleString('en-US'), tone: 'info' },
-            { label: 'Cost', value: usd(run.cost, 3), tone: 'info' },
-          ]}
-        />
-        <section className="card side-fill trace-list" aria-label="Recent runs">
-          <header className="card-head">
-            <h2>Recent runs</h2>
-            <span className="muted small">{shown.length}</span>
-          </header>
-          <ul>
-            {shown.slice(0, 40).map((r) => (
-              <li key={r.id}>
-                <button type="button" className={r.id === run.id ? 'on' : ''} aria-current={r.id === run.id} onClick={() => onPick(r.id)}>
-                  <span className="mono">{r.id}</span>
-                  <span className="t">{name(r.agent)}</span>
-                  <Status s={r.status} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      </StageHero>
+        <Side label="Trace summary">
+          <Ov title="Traces">
+            <Strip
+              label="Run status"
+              value={f}
+              onChange={setF}
+              items={[
+                ['all', 'All', runs.length],
+                ['failed', 'Failed', n('failed')],
+                ['approval', 'Waiting', n('approval')],
+                ['success', 'Done', n('success')],
+              ]}
+            />
+            <Tiles
+              items={[
+                { label: failed ? 'Failed at step' : 'Steps', value: failed ? String(spans.indexOf(failed) + 1) : String(spans.length), tone: failed ? 'bad' : 'ok' },
+                { label: 'Duration', value: `${run.seconds.toFixed(1)}s`, tone: 'info' },
+              ]}
+            />
+          </Ov>
+          <ChartCard title="Where the time went" big={run.seconds.toFixed(1)} unit="sec" note={run.id}>
+            <Bars
+              height={110}
+              bars={spans.map((x) => ({
+                v: x.dur || end * 0.04,
+                tone: x.error ? 'red' : x.dur === 0 ? 'lime' : x.kind === 'llm' ? 'violet' : x.kind === 'tool' ? 'blue' : x.kind === 'retrieval' ? 'teal' : 'white',
+                label: x.name,
+                title: `${x.name}: ${x.dur ? x.dur.toFixed(2) + 's' : 'waiting'}`,
+              }))}
+              axis={['start', `${end.toFixed(1)}s`]}
+            />
+          </ChartCard>
+          <div className="pair">
+            <MiniCard
+              title="Tokens"
+              value={run.tokens.toLocaleString('en-US')}
+              sub={plan || answer ? `${plan.toLocaleString('en-US')} plan · ${answer.toLocaleString('en-US')} answer` : 'stopped before the answer'}
+              spark={spans.map((x) => x.tokens ?? 0)}
+              foot={<PillTag>{metaFor(run.agent).model}</PillTag>}
+            />
+            <MiniCard
+              title="Cost"
+              value={usd(run.cost, 3)}
+              sub={`${run.trigger} · started ${ago(run.ago)}`}
+              tone={failed ? 'bad' : undefined}
+              foot={<PillTag>{failed ? 'Failed' : run.status === 'approval' ? 'Waiting' : run.status === 'running' ? 'Running' : 'Done'}</PillTag>}
+            />
+          </div>
+          <ListCard
+            title="Recent runs"
+            grow
+            rows={shown.slice(0, 30).map((r) => ({
+              id: r.id,
+              title: `${r.id} · ${name(r.agent)}`,
+              time: ago(r.ago),
+              state: STATE[r.status],
+              on: r.id === run.id,
+              onClick: () => onPick(r.id),
+              pill: <PillTag>{PILL[r.status]}</PillTag>,
+            }))}
+          />
+        </Side>
+        <BottomRow>
+          <StatCard
+            title="This run"
+            big={run.id}
+            cells={[
+              { label: 'Agent', value: (agent?.name ?? run.agent).replace(' Agent', '') },
+              { label: 'Model', value: metaFor(run.agent).model },
+              { label: 'Trigger', value: run.trigger },
+              { label: 'Status', value: PILL[run.status], tone: failed ? 'hot' : run.status === 'approval' ? 'good' : undefined },
+            ]}
+            bars={spans.map((x) => x.tokens ?? 1)}
+          />
+          <StatCard
+            title="Time by kind"
+            big={String(spans.length)}
+            unit="steps"
+            cells={kinds.map(([k, xs]) => ({
+              label: KIND_TEXT[k],
+              value: xs.length ? `${xs.reduce((t, x) => t + x.dur, 0).toFixed(2)}s` : '·',
+              tone: xs.some((x) => x.error) ? 'hot' : undefined,
+            }))}
+            bars={spans.map((x) => x.dur || 0.05)}
+          />
+        </BottomRow>
+      </Frame>
+      <Below title={`Trace for ${run.id}`}>
       <div className="traces one">
         <section className="card trace-view" aria-label={`Trace for ${run.id}`}>
           <header className="trace-head">
@@ -180,6 +237,7 @@ export function TracesPage({ s, runId, onPick }: { s: State; runId: string | nul
           </ol>
         </section>
       </div>
+      </Below>
     </>
   );
 }

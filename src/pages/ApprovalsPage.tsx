@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
-import { Shield } from 'lucide-react';
 import type { ApprovalItem, State } from '../data/model';
 import type { Action } from '../data/useLive';
 import { ago } from '../data/details';
-import { StageHero, type AxisLabel, type StageLabel } from '../three/Stage3D';
+import { Backdrop, type AxisLabel, type StageLabel } from '../three/Stage3D';
 import type { StageData, Tone } from '../three/stage';
-import { SideHead, Status, Strip, Tiles, usd } from './ui';
+import { Status, Strip, Tiles, usd } from './ui';
+import { Below, BottomRow, Bars, ChartCard, Frame, ListCard, MiniCard, Ov, PillBtn, PillTag, Side, StatCard } from './kit';
 
 type F = 'all' | ApprovalItem['status'];
 const TONE: Record<ApprovalItem['status'], Tone> = { pending: 'lime', approved: 'violet', declined: 'red' };
@@ -17,7 +17,6 @@ export function ApprovalsPage({ s, dispatch }: { s: State; dispatch: (a: Action)
   const name = (id: string) => s.agents.find((a) => a.id === id)?.name ?? id;
   const limit = s.settings.autoApprove;
   const n = (st: ApprovalItem['status']) => s.approvals.filter((a) => a.status === st).length;
-  const first = pending[0];
   const decide = (p: ApprovalItem, approve: boolean) => dispatch({ type: 'approval', id: p.agent, approve });
 
   // 3D: one tower per request, as tall as its amount, under a glass sheet
@@ -57,72 +56,129 @@ export function ApprovalsPage({ s, dispatch }: { s: State; dispatch: (a: Action)
   const axes: AxisLabel[] = [{ id: 'limit', text: `Auto-approve limit ${usd(limit, 0)}`, align: 'right', tone: 'lime' }];
   const shown = s.approvals.filter((a) => f === 'all' || a.status === f);
 
+  const declined = s.approvals.filter((a) => a.status === 'declined');
+  const approvedValue = s.approvals.filter((a) => a.status === 'approved').reduce((n, a) => n + a.amount, 0);
+  const byAgent = [...new Set(s.approvals.map((a) => a.agent))];
+  const setLimit = (v: number) => dispatch({ type: 'settings', patch: { autoApprove: Math.max(0, v) } });
+  const rows = (pending.length ? pending : s.approvals.filter((a) => f === 'all' || a.status === f)).slice(0, 3);
   return (
     <>
-      <StageHero
-        label="Approval requests in 3D"
-        chip="Approval gate"
-        data={data}
-        labels={labels}
-        axes={axes}
-        tip={(id) => {
-          const a = s.approvals.find((x) => x.id === id);
-          return a ? { title: a.action, sub: `${name(a.agent)} · ${ago(a.ago)}`, dot: a.status === 'pending' ? 'approval' : a.status === 'declined' ? 'failed' : 'running' } : null;
-        }}
-        legend={['One tower per request', 'Height = amount', 'Glass sheet = auto-approve limit']}
-      >
-        <SideHead title="Approvals" sub={`Actions over the ${usd(limit, 0)} auto-approve limit, or that reach many people, wait here for a person.`} />
-        <Strip
-          label="Request status"
-          value={f}
-          onChange={setF}
-          items={[
-            ['all', 'All', s.approvals.length],
-            ['pending', 'Waiting', n('pending')],
-            ['approved', 'Approved', n('approved')],
-            ['declined', 'Declined', n('declined')],
-          ]}
+      <Frame>
+        <Backdrop
+          label="Approval requests in 3D"
+          chip="Approval gate"
+          data={data}
+          labels={labels}
+          axes={axes}
+          tip={(id) => {
+            const a = s.approvals.find((x) => x.id === id);
+            return a ? { title: a.action, sub: `${name(a.agent)} · ${ago(a.ago)}`, dot: a.status === 'pending' ? 'approval' : a.status === 'declined' ? 'failed' : 'running' } : null;
+          }}
+          legend={['One tower per request', 'Height = amount', 'Glass sheet = auto-approve limit']}
         />
-        <Tiles
-          items={[
-            { label: 'Waiting on you', value: String(n('pending')), tone: 'warn', pressed: f === 'pending', onClick: () => setF(f === 'pending' ? 'all' : 'pending'), title: 'Show only waiting requests' },
-            { label: 'Approved today', value: String(n('approved')), tone: 'ok' },
-            { label: 'Declined today', value: String(n('declined')), tone: 'bad' },
-            { label: 'Auto-approve limit', value: usd(limit, 0), tone: 'info' },
-          ]}
-        />
-        <article className="card side-fill ask-card">
-          <header className="card-head">
-            <h2>Waiting on you</h2>
-            <span className="muted small">{pending.length ? `oldest ${ago(Math.max(...pending.map((p) => p.ago)))}` : 'all clear'}</span>
-          </header>
-          {first ? (
-            <div className="ask">
-              <div className="appr-ico">
-                <Shield size={18} />
-              </div>
-              <div>
-                <b className="ask-title">{first.action}</b>
-                <p className="muted">
-                  {name(first.agent)} · {first.reason} · asked {ago(first.ago)}
-                </p>
-              </div>
-              {first.amount > 0 && <b className="ask-amt">{usd(first.amount, 0)}</b>}
-              <div className="pop-actions">
-                <button type="button" className="btn primary" onClick={() => decide(first, true)}>
-                  Approve
-                </button>
-                <button type="button" className="btn" onClick={() => decide(first, false)}>
-                  Decline
-                </button>
-              </div>
-              {pending.length > 1 && <p className="muted small">{pending.length - 1} more below.</p>}
-            </div>
-          ) : (
-            <p className="muted empty-ask">Nothing is waiting for approval.</p>
-          )}
-        </article>
-      </StageHero>
+        <Side label="Approvals summary">
+          <Ov title="Approvals">
+            <Strip
+              label="Request status"
+              value={f}
+              onChange={setF}
+              items={[
+                ['all', 'All', s.approvals.length],
+                ['pending', 'Waiting', n('pending')],
+                ['approved', 'Approved', n('approved')],
+                ['declined', 'Declined', n('declined')],
+              ]}
+            />
+            <Tiles
+              items={[
+                { label: 'Waiting on you', value: String(n('pending')), tone: 'warn', pressed: f === 'pending', onClick: () => setF(f === 'pending' ? 'all' : 'pending'), title: 'Show only waiting requests' },
+                { label: 'Approved today', value: String(n('approved')), tone: 'ok', pressed: f === 'approved', onClick: () => setF(f === 'approved' ? 'all' : 'approved'), title: 'Show approved requests' },
+              ]}
+            />
+          </Ov>
+          <ChartCard title="Requests by amount" big={usd(limit, 0)} unit="auto-approve limit">
+            <Bars
+              height={112}
+              limit={limit}
+              limitLabel="limit"
+              bars={list.map((a) => ({
+                v: a.amount || limit * 0.06,
+                tone: a.status === 'pending' ? 'lime' : a.status === 'declined' ? 'red' : 'violet',
+                on: f === a.status,
+                label: a.id,
+                title: `${a.id}: ${a.action}`,
+              }))}
+              axis={list.length > 1 ? [list[0].id, list[list.length - 1].id] : undefined}
+            />
+          </ChartCard>
+          <div className="pair">
+            <MiniCard
+              title="Declined today"
+              value={String(declined.length)}
+              tone={declined.length ? 'bad' : undefined}
+              sub={declined[0] ? declined[0].action : 'Nothing declined'}
+              foot={declined[0] ? <PillTag>{name(declined[0].agent).replace(' Agent', '')} · {ago(declined[0].ago)}</PillTag> : undefined}
+            />
+            <MiniCard
+              title="Auto-approve"
+              value={usd(limit, 0)}
+              sub="Anything above waits here"
+              foot={
+                <>
+                  <PillBtn label="Lower the limit by $500" onClick={() => setLimit(limit - 500)}>
+                    − $500
+                  </PillBtn>
+                  <PillBtn label="Raise the limit by $500" onClick={() => setLimit(limit + 500)}>
+                    + $500
+                  </PillBtn>
+                </>
+              }
+            />
+          </div>
+          <ListCard
+            title={pending.length ? 'Waiting on you' : 'Latest requests'}
+            empty="No requests yet."
+            rows={rows.map((a) => ({
+              id: a.id,
+              title: a.action,
+              time: ago(a.ago),
+              state: a.status === 'pending' ? 'approval' : a.status === 'declined' ? 'failed' : 'done',
+              pill:
+                a.status === 'pending' ? (
+                  <span className="task-ask">
+                    <PillBtn yes onClick={() => decide(a, true)}>
+                      Approve
+                    </PillBtn>
+                    <PillBtn onClick={() => decide(a, false)}>Decline</PillBtn>
+                  </span>
+                ) : (
+                  <PillTag>{a.status === 'approved' ? 'Approved' : 'Declined'}</PillTag>
+                ),
+            }))}
+          />
+        </Side>
+        <BottomRow>
+          <StatCard
+            title="Approved value"
+            big={usd(approvedValue, 0)}
+            unit="today"
+            cells={[
+              { label: 'Waiting', value: String(n('pending')), tone: n('pending') ? 'good' : undefined, onClick: () => setF('pending') },
+              { label: 'Approved', value: String(n('approved')), onClick: () => setF('approved') },
+              { label: 'Declined', value: String(n('declined')), tone: n('declined') ? 'hot' : undefined, onClick: () => setF('declined') },
+              { label: 'All', value: String(s.approvals.length), tone: f === 'all' ? 'on' : undefined, onClick: () => setF('all') },
+            ]}
+            bars={list.map((a) => a.amount || 200)}
+          />
+          <StatCard
+            title="By agent"
+            big={String(byAgent.length)}
+            unit="agents asked today"
+            cells={byAgent.slice(0, 4).map((id) => ({ label: name(id).replace(' Agent', ''), value: String(s.approvals.filter((a) => a.agent === id).length) }))}
+          />
+        </BottomRow>
+      </Frame>
+      <Below title="All requests today">
       <section className="card list-card">
         <h2 className="list-title">
           {f === 'all' ? 'All requests today' : f === 'pending' ? 'Waiting on you' : f === 'approved' ? 'Approved' : 'Declined'} <em>{shown.length}</em>
@@ -173,6 +229,7 @@ export function ApprovalsPage({ s, dispatch }: { s: State; dispatch: (a: Action)
         </table>
         {shown.length === 0 && <p className="empty-row">No requests here.</p>}
       </section>
+      </Below>
     </>
   );
 }

@@ -3,10 +3,11 @@ import type { State } from '../data/model';
 import type { Action } from '../data/useLive';
 import { MODELS, metaFor } from '../data/details';
 import { Budget } from '../components/Panels';
-import { StageHero, type StageLabel } from '../three/Stage3D';
+import { Backdrop, type StageLabel } from '../three/Stage3D';
 import type { Item, Link, StageData } from '../three/stage';
 import { MODEL_CSS, MODEL_TONE } from './scenes';
-import { SideHead, Strip, Tiles, usd } from './ui';
+import { Strip, Tiles, usd } from './ui';
+import { Below, BottomRow, Bars, ChartCard, Frame, ListCard, Ov, PillBtn, Side, StatCard } from './kit';
 
 type Sec = 'workspace' | 'limits' | 'models' | 'alerts';
 const MX = 5.4; // gap between model towers
@@ -97,67 +98,121 @@ export function SettingsPage({ s, dispatch, onSaved }: { s: State; dispatch: (a:
     { id: 'router', title: 'Router', sub: `Auto-approve up to ${usd(form.autoApprove, 0)}`, tone: 'info', dx: 30, dy: -20 },
   ];
 
+  const perModel = MODELS.map((m) => s.agents.filter((a) => metaFor(a.id).model === m));
+  const MT = ['violet', 'blue', 'amber', 'teal'] as const;
+  const pending = s.approvals.filter((a) => a.status === 'pending').length;
   return (
     <>
-      <StageHero
-        label="Model routing in 3D"
-        chip="Model routing"
-        data={data}
-        labels={labels}
-        onSelect={(id) => {
-          if ((MODELS as readonly string[]).includes(id)) go('models');
-        }}
-        tip={(id) => {
-          if (id === 'router') return { title: 'Router', sub: 'Sends each run to its agent\'s model' };
-          if (id.startsWith('a-')) {
-            const a = s.agents.find((x) => x.id === id.slice(2));
-            return a ? { title: a.name, sub: `${metaFor(a.id).model} · ${a.runsToday} runs today` } : null;
-          }
-          return { title: id, sub: form.models[id] ? 'On. Tap to change it below' : 'Off in this form' };
-        }}
-        legend={['Router in front, models behind it', 'Small blocks = each model\'s agents', 'Dim = model turned off']}
-      >
-        <SideHead title="Settings" sub="Limits, models and alerts for this workspace. The 3D view shows unsaved changes too." />
-        <Strip
-          label="Jump to"
-          value={sec}
-          onChange={go}
-          items={[
-            ['workspace', 'Workspace'],
-            ['limits', 'Limits'],
-            ['models', 'Models'],
-            ['alerts', 'Alerts'],
-          ]}
+      <Frame>
+        <Backdrop
+          label="Model routing in 3D"
+          chip="Model routing"
+          data={data}
+          labels={labels}
+          onSelect={(id) => {
+            if ((MODELS as readonly string[]).includes(id)) go('models');
+          }}
+          tip={(id) => {
+            if (id === 'router') return { title: 'Router', sub: 'Sends each run to its agent\'s model' };
+            if (id.startsWith('a-')) {
+              const a = s.agents.find((x) => x.id === id.slice(2));
+              return a ? { title: a.name, sub: `${metaFor(a.id).model} · ${a.runsToday} runs today` } : null;
+            }
+            return { title: id, sub: form.models[id] ? 'On. Tap to change it below' : 'Off in this form' };
+          }}
+          legend={['Router in front, models behind it', 'Small blocks = each model\'s agents', 'Dim = model turned off']}
         />
-        <Tiles
-          items={[
-            { label: 'Models on', value: `${enabled} of ${MODELS.length}`, tone: enabled === MODELS.length ? 'ok' : 'warn' },
-            { label: 'Auto-approve', value: usd(form.autoApprove, 0), tone: 'info' },
-            { label: 'Daily budget', value: usd(form.limit, 0), tone: 'info' },
-            { label: 'Alerts on', value: `${alertsOn} of 4`, tone: alertsOn ? 'ok' : 'bad' },
-          ]}
-        />
-        <div className="pair">
-          <Budget s={s} dispatch={dispatch} />
-          <article className="card models-card">
-            <header className="card-head">
-              <h2>Routing</h2>
-            </header>
-            <ul>
-              {MODELS.map((m) => (
-                <li key={m}>
-                  <button type="button" className={form.models[m] ? '' : 'off'} onClick={() => go('models')}>
-                    <i className={MODEL_CSS[m]} />
-                    <span>{m}</span>
-                    <b>{form.models[m] ? s.agents.filter((a) => metaFor(a.id).model === m).length : 'off'}</b>
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <p className="muted small">{dirty ? 'Unsaved changes' : 'Saved'}</p>
-          </article>
-        </div>
-      </StageHero>
+        <Side label="Settings summary">
+          <Ov title="Settings">
+            <Strip
+              label="Jump to"
+              value={sec}
+              onChange={go}
+              items={[
+                ['workspace', 'Workspace'],
+                ['limits', 'Limits'],
+                ['models', 'Models'],
+                ['alerts', 'Alerts'],
+              ]}
+            />
+            <Tiles
+              items={[
+                { label: 'Models on', value: `${enabled}/${MODELS.length}`, tone: enabled === MODELS.length ? 'ok' : 'warn', onClick: () => go('models'), title: 'Go to models' },
+                { label: 'Alerts on', value: `${alertsOn}/4`, tone: alertsOn ? 'ok' : 'bad', onClick: () => go('alerts'), title: 'Go to notifications' },
+              ]}
+            />
+          </Ov>
+          <ChartCard title="Model traffic" big={`${s.agents.filter((a) => form.models[metaFor(a.id).model]).length}`} unit={`of ${s.agents.length} agents routed`}>
+            <Bars
+              height={112}
+              onPick={() => go('models')}
+              bars={MODELS.map((m, i) => ({
+                v: perModel[i].reduce((n, a) => n + a.runsToday, 0),
+                tone: form.models[m] ? MT[i] : 'dim',
+                label: m,
+                title: `${m}: ${perModel[i].length} agents${form.models[m] ? '' : ', off in this form'}`,
+              }))}
+              axis={[...MODELS]}
+            />
+          </ChartCard>
+          <div className="pair">
+            <Budget s={s} dispatch={dispatch} />
+            <article className="card models-card">
+              <header className="card-head">
+                <h2>Routing</h2>
+              </header>
+              <ul>
+                {MODELS.map((m, i) => (
+                  <li key={m}>
+                    <button
+                      type="button"
+                      className={form.models[m] ? '' : 'off'}
+                      aria-pressed={form.models[m]}
+                      title={form.models[m] ? `Turn ${m} off` : `Turn ${m} on`}
+                      onClick={() => set({ models: { ...form.models, [m]: !form.models[m] } })}
+                    >
+                      <i className={MODEL_CSS[m]} />
+                      <span>{m}</span>
+                      <b>{form.models[m] ? perModel[i].length : 'off'}</b>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <p className="muted small">{dirty ? 'Unsaved changes below' : 'Saved'}</p>
+            </article>
+          </div>
+          <ListCard
+            title="Notifications"
+            corner="Go to notifications"
+            rows={NOTIFY.slice(0, 3).map(([k, label]) => ({
+              id: k,
+              title: label,
+              state: form.notify[k] ? 'done' : 'idle',
+              pill: (
+                <PillBtn yes={form.notify[k]} label={`${label}: ${form.notify[k] ? 'on' : 'off'}`} onClick={() => set({ notify: { ...form.notify, [k]: !form.notify[k] } })}>
+                  {form.notify[k] ? 'On' : 'Off'}
+                </PillBtn>
+              ),
+            }))}
+          />
+        </Side>
+        <BottomRow>
+          <StatCard
+            title="Approvals"
+            big={usd(form.autoApprove, 0)}
+            unit="auto-approve limit"
+            cells={([[1000, 'Strict'], [2500, 'Default'], [5000, 'Relaxed'], [10000, 'Open']] as const).map(([v, l]) => ({ label: l, value: usd(v, 0), tone: form.autoApprove === v ? 'on' : undefined, onClick: () => set({ autoApprove: v }) }))}
+            bars={s.approvals.map((a) => a.amount || 200)}
+          />
+          <StatCard
+            title="Live refresh"
+            big={`${form.refreshSec}`}
+            unit={`sec · ${pending} waiting on approval`}
+            cells={[1, 2, 5].map((v) => ({ label: v === 1 ? 'every second' : `every ${v} seconds`, value: `${v}s`, tone: form.refreshSec === v ? 'on' : undefined, onClick: () => set({ refreshSec: v }) }))}
+          />
+        </BottomRow>
+      </Frame>
+      <Below title="Settings form">
       <form className="settings" onSubmit={save}>
         <section className="card" id="sec-workspace">
           <h2 className="list-title">Workspace</h2>
@@ -231,6 +286,7 @@ export function SettingsPage({ s, dispatch, onSaved }: { s: State; dispatch: (a:
           </button>
         </div>
       </form>
+      </Below>
     </>
   );
 }

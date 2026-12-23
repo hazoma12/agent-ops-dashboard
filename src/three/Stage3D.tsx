@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Box, Hand } from 'lucide-react';
 import { createStage, type Projected, type StageData, type StageHandle } from './stage';
 
@@ -42,15 +42,13 @@ interface Props {
   tip?: (id: string) => StageTip | null;
   onSelect?: (id: string) => void;
   legend: string[];
-  /** The side panel, built from the same cards as the overview. */
-  children: ReactNode;
 }
 
 /**
- * The top of every page: a 3D view of that page's data behind a side panel
- * of cards, laid out like the overview.
+ * Every page's 3D scene, in the overview city's place: full screen behind
+ * the side panel and the bottom cards.
  */
-export function StageHero({ label, chip, data, labels = [], axes = [], tip, onSelect, legend, children }: Props) {
+export function Backdrop({ label, chip, data, labels = [], axes = [], tip, onSelect, legend }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<StageHandle | null>(null);
   const refs = useRef(new Map<string, HTMLElement>());
@@ -88,11 +86,13 @@ export function StageHero({ label, chip, data, labels = [], axes = [], tip, onSe
     try {
       stage = createStage(canvas, {
         inset: () => {
+          // Same framing as the overview city: clear of the side panel,
+          // the chips at the top and the bottom cards.
           const wide = !!canvas.closest('.wide');
           const w = canvas.parentElement!.clientWidth;
           return wide
-            ? { left: 468 + 40, top: 76, right: 36, bottom: 44 }
-            : { left: 14, top: w < 600 ? 64 : 70, right: 14, bottom: w < 600 ? 34 : 40 };
+            ? { left: 22 + 468 + 34, top: 150, right: 40, bottom: 290 }
+            : { left: 14, top: w < 900 ? 196 : 150, right: 14, bottom: 28 };
         },
         onProject: (p) => {
           last.current = p;
@@ -127,10 +127,9 @@ export function StageHero({ label, chip, data, labels = [], axes = [], tip, onSe
   const tipData = hover && tip ? tip(hover) : null;
 
   return (
-    <section className="hero" aria-label={label}>
-      <div className="hero-stage">
-        <canvas ref={canvasRef} className="hero-canvas" aria-hidden="true" />
-        <div className="hero-shade" aria-hidden="true" />
+    <section className="city stage-city" aria-label={label}>
+        <canvas ref={canvasRef} className="city-canvas" aria-hidden="true" />
+        <div className="city-shade" aria-hidden="true" />
         {failed && <p className="city-fallback">The 3D view needs WebGL, which this browser has turned off.</p>}
         <div className="city-labels">
           {axes.map((a) => (
@@ -177,12 +176,14 @@ export function StageHero({ label, chip, data, labels = [], axes = [], tip, onSe
             </div>
           )}
         </div>
-        <div className="hero-chip chip" aria-hidden="true">
-          <Box size={15} strokeWidth={1.8} />
-          <span>{chip}</span>
-          <span className="live-dot">3D</span>
+        <div className="city-chips" aria-hidden="true">
+          <span className="chip stage-chip">
+            <Box size={15} strokeWidth={1.8} />
+            <span>{chip}</span>
+            <span className="live-dot">3D</span>
+          </span>
         </div>
-        <div className="hero-legend">
+        <div className="city-legend stage-legend">
           {legend.map((l) => (
             <span key={l}>{l}</span>
           ))}
@@ -190,8 +191,6 @@ export function StageHero({ label, chip, data, labels = [], axes = [], tip, onSe
             <Hand size={11} /> Drag sideways to turn
           </span>
         </div>
-      </div>
-      <aside className="side hero-side">{children}</aside>
     </section>
   );
 }

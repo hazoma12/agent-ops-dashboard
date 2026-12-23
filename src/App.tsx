@@ -75,7 +75,7 @@ export default function App() {
   };
 
   return (
-    <div className={`app ${wide ? 'wide' : 'narrow'}${overview ? '' : ' paged'}`}>
+    <div className={`app ${wide ? 'wide' : 'narrow'}`}>
       <Nav
         agents={s.agents}
         notices={s.notices}
@@ -114,7 +114,7 @@ export default function App() {
           </div>
         </>
       ) : (
-        <main className="page" key={tab}>
+        <main className="pane" key={tab}>
           {tab === 'Runs' && (
             <RunsPage
               s={s}
